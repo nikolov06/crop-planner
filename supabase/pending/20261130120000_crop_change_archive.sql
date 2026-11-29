@@ -160,12 +160,15 @@ declare
   v_ids  uuid[];
   v_prev text := current_setting('app.archive_reason', true);
 begin
-  v_ids := case tg_table_name
-    when 'field' then array(select p.planting_id from public.field_planting p
-                              join public.field_crop_year y on y.fcy_id = p.fcy_id where y.field_id = old.field_id)
-    when 'field_crop_year' then array(select p.planting_id from public.field_planting p where p.fcy_id = old.fcy_id)
-    when 'field_planting' then array[old.planting_id]
-  end;
+  -- отделни IF, не CASE: PL/pgSQL проверява целия израз, а old има само полетата на своята таблица
+  if tg_table_name = 'field' then
+    v_ids := array(select p.planting_id from public.field_planting p
+                     join public.field_crop_year y on y.fcy_id = p.fcy_id where y.field_id = old.field_id);
+  elsif tg_table_name = 'field_crop_year' then
+    v_ids := array(select p.planting_id from public.field_planting p where p.fcy_id = old.fcy_id);
+  elsif tg_table_name = 'field_planting' then
+    v_ids := array[old.planting_id];
+  end if;
   if coalesce(cardinality(v_ids), 0) > 0 then
     perform set_config('app.archive_reason', 'field_deleted', true);
     delete from public.planting_seed  where planting_id = any(v_ids);
@@ -509,7 +512,7 @@ begin
   if not found then raise exception 'Новата култура не е намерена'; end if;
   if coalesce(cardinality(p_planting_ids), 0) = 0 then raise exception 'Не са избрани БЗС'; end if;
 
-  drop table if exists _ccp_pl;
+  if to_regclass('pg_temp._ccp_pl') is not null then drop table _ccp_pl; end if;
   create temp table _ccp_pl on commit drop as
     select p.planting_id, p.organization_id, p.fcy_id, p.crop_id as old_crop_id, c.name_bg as old_crop_name,
            y.season_id, y.field_name, p.is_locked
@@ -530,7 +533,7 @@ begin
   if v_bad is not null then raise exception 'Периодът е заключен: %', v_bad; end if;
 
   -- избраните действия
-  drop table if exists _ccp_act;
+  if to_regclass('pg_temp._ccp_act') is not null then drop table _ccp_act; end if;
   create temp table _ccp_act on commit drop as
     select m.key as module, x::uuid as source_id, 'archive'::text as action
       from jsonb_each(coalesce(p_archive_ids, '{}'::jsonb)) m, jsonb_array_elements_text(m.value) x
@@ -548,7 +551,7 @@ begin
   end if;
 
   -- засегнатите редове
-  drop table if exists _ccp_rows;
+  if to_regclass('pg_temp._ccp_rows') is not null then drop table _ccp_rows; end if;
   create temp table _ccp_rows on commit drop as
     select 'seed'::text as module, s.planting_seed_id as source_id, s.planting_id from public.planting_seed s join _ccp_pl using (planting_id)
     union all select 'fertilizer', l.line_id, l.planting_id from public.fert_plan_line l join _ccp_pl using (planting_id)
