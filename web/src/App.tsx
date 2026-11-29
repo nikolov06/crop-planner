@@ -11,11 +11,12 @@ import Offers from './pages/Offers'
 import Recap from './pages/Recap'
 import RotationRecap from './pages/RotationRecap'
 import SeedRecap from './pages/SeedRecap'
+import Archive from './pages/Archive'
 // Картите (Leaflet, shpjs) се зареждат отделно, само при отваряне.
 const MapPage = lazy(() => import('./pages/MapPage'))
 const Geometries = lazy(() => import('./pages/Geometries'))
 
-type PageKey = 'rotation' | 'rotation-recap' | 'seeds' | 'seeds-offers' | 'seeds-recap' | 'fert' | 'fert-offers' | 'fert-recap' | 'prz' | 'prz-offers' | 'prz-recap' | 'map' | 'geometries' | 'nomenclatures'
+type PageKey = 'rotation' | 'rotation-recap' | 'seeds' | 'seeds-offers' | 'seeds-recap' | 'fert' | 'fert-offers' | 'fert-recap' | 'prz' | 'prz-offers' | 'prz-recap' | 'map' | 'geometries' | 'nomenclatures' | 'archive'
 
 type NavItem = { key: PageKey; label: string }
 type NavEntry = { sepBefore?: boolean } & ({ key: PageKey; label: string } | { group: string; label: string; children: NavItem[] })
@@ -32,6 +33,7 @@ const NAV: NavEntry[] = [
   planningModule('prz', 'Растителна защита', 'prz', 'prz-offers', 'prz-recap'),
   { group: 'map', label: 'Карта', children: [{ key: 'map', label: 'Карта' }, { key: 'geometries', label: 'Геометрии' }] },
   { key: 'nomenclatures', label: 'Номенклатури', sepBefore: true },
+  { key: 'archive', label: 'Архив' },
 ]
 
 const PAGES: PageKey[] = NAV.flatMap((n) => ('children' in n ? n.children.map((c) => c.key) : [n.key]))
@@ -155,6 +157,7 @@ export default function App() {
           </Suspense>
         )}
         {page === 'nomenclatures' && <Nomenclatures />}
+        {page === 'archive' && <Archive />}
       </main>
     </div>
   )

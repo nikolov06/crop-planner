@@ -4,6 +4,7 @@ import { fmtArea, fmtInt, cropColor, cropLabel } from '../lib/format'
 import { ColumnPicker, useHiddenCols } from '../lib/columns'
 import { MultiFilter, anyToken } from '../lib/multifilter'
 import { downloadXlsx } from '../lib/xlsx'
+import { REVIEW_ICON, ReviewBanner, ReviewOk, confirmReview } from '../lib/review'
 import { costFert, fmtEuro, loadPrices, priceText, type Price } from '../lib/prices'
 
 // ───────────────────────── типове ─────────────────────────
@@ -44,6 +45,8 @@ type Line = {
   unit: 'kg_da' | 'l_da'
   treated_area_da: number | null
   source: string
+  needs_review: boolean
+  review_reason: string | null
 }
 type Allowed = { organization_id: string; stage_id: number; product_id: string; farm_base_id: string | null; is_active: boolean }
 
@@ -124,6 +127,7 @@ export default function FertPlanning() {
   const [rmOpen, setRmOpen] = useState(false)
   const [rmStage, setRmStage] = useState('all')
   const [rmProduct, setRmProduct] = useState('all')
+  const [onlyReview, setOnlyReview] = useState(false)
 
   async function load() {
     setLoading(true); setError(null)
@@ -142,7 +146,7 @@ export default function FertPlanning() {
           .select('product_id,code,name,category,form,density_kg_l,n_pct,p2o5_pct,k2o_pct,s_pct,s_basis,manufacturer,data_status')
           .eq('is_active', true).order('name').order('product_id').range(f, t)),
         fetchAll<Line>((f, t) => supabase.from('fert_plan_line')
-          .select('line_id,planting_id,stage_id,product_id,rate_per_da,unit,treated_area_da,source').order('line_id').range(f, t)),
+          .select('line_id,planting_id,stage_id,product_id,rate_per_da,unit,treated_area_da,source,needs_review,review_reason').order('line_id').range(f, t)),
         fetchAll<Allowed>((f, t) => supabase.from('stage_product')
           .select('organization_id,stage_id,product_id,farm_base_id,is_active').order('stage_product_id').range(f, t)),
       ])
@@ -196,6 +200,7 @@ export default function FertPlanning() {
   const view = useMemo(() => {
     const n = q.trim().toLowerCase()
     const list = plantings.filter((p) => {
+      if (onlyReview && !(linesByPlanting.get(p.planting_id) ?? []).some((l) => l.needs_review)) return false
       if (n && !p.field_name.toLowerCase().includes(n)) return false
       const eq = (k: string, v: string | null) => anyToken(fSel[k], (t) => (t === EMPTY ? !v : v === t))
       if (!eq('company', p.company_name) || !eq('base', p.farm_base_name) || !eq('crop', p.crop_name) || !eq('potential', p.potential_name)) return false
@@ -228,7 +233,7 @@ export default function FertPlanning() {
       return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'bg')) * dir
     })
     return list
-  }, [plantings, q, fSel, fArea, sort, stages, linesByPlanting, avByPlanting])
+  }, [plantings, q, fSel, fArea, sort, stages, linesByPlanting, avByPlanting, onlyReview])
 
   const activeFilters = (q ? 1 : 0) + Object.values(fSel).filter(Boolean).length + (fArea.min || fArea.max ? 1 : 0)
   const clearFilters = () => { setQ(''); setFSel({}); setFArea({ min: '', max: '' }) }
@@ -323,6 +328,8 @@ export default function FertPlanning() {
       unit: preview.unit,
       treated_area_da: p.planted_area_da,
       source: 'manual',
+      needs_review: false, // ново назначаване на същия продукт = прегледан ред
+      review_reason: null,
     }))
     for (const part of chunks(rows, 200)) {
       const r = await supabase.from('fert_plan_line').upsert(part, { onConflict: 'planting_id,stage_id,product_id' })
@@ -346,11 +353,11 @@ export default function FertPlanning() {
   }, [selected, lines, rmStage, rmProduct])
   async function doRemove() {
     setBusy(true); setMsg(null); setError(null)
-    for (const part of chunks(selected.map((p) => p.planting_id), 100)) {
-      let qd = supabase.from('fert_plan_line').delete().in('planting_id', part)
-      if (rmStage !== 'all') qd = qd.eq('stage_id', Number(rmStage))
-      if (rmProduct !== 'all') qd = qd.eq('product_id', rmProduct)
-      const r = await qd
+    // през delete_plan_rows: премахнатите редове отиват в „Архив“ (масово / ръчно)
+    const ids = new Set(selected.map((p) => p.planting_id))
+    const rm = lines.filter((l) => ids.has(l.planting_id) && (rmStage === 'all' || String(l.stage_id) === rmStage) && (rmProduct === 'all' || l.product_id === rmProduct)).map((l) => l.line_id)
+    if (rm.length) {
+      const r = await supabase.rpc('delete_plan_rows', { p_module: 'fertilizer', p_ids: rm, p_reason: rm.length > 1 ? 'bulk_delete' : 'manual_delete' })
       if (r.error) { setError(r.error.message); setBusy(false); return }
     }
     setMsg(`Премахнати редове: ${rmCount}.`)
@@ -425,6 +432,25 @@ export default function FertPlanning() {
     downloadXlsx(`Торове_план_${seasonLabel.replace('/', '-')}.xlsx`, 'Торове план', ['БЗС', 'Фирма', 'Стопанска база', 'Култура', 'Засята площ, дка', 'Етап', 'Продукт', 'Норма', 'Единица на нормата', 'Третирана площ, дка', 'Количество', 'Мярка', 'Тонове', 'Доставчик', 'Цена', 'Единица на цената', 'Стойност, евро'], rows)
   }
 
+  // ── редове за преглед след смяна на култура ──
+  const reviewLines = useMemo(() => lines.filter((l) => l.needs_review), [lines])
+  const reviewBzs = useMemo(() => new Set(reviewLines.map((l) => l.planting_id)).size, [reviewLines])
+  const shownReview = useMemo(() => {
+    const ids = new Set(view.map((p) => p.planting_id))
+    return reviewLines.filter((l) => ids.has(l.planting_id)).map((l) => l.line_id)
+  }, [view, reviewLines])
+  async function confirmLines(ids: string[]) {
+    setBusy(true); setMsg(null); setError(null)
+    const err = await confirmReview('fert_plan_line', ids)
+    if (err) setError(err)
+    else {
+      const done = new Set(ids)
+      setLines((ls) => ls.map((l) => (done.has(l.line_id) ? { ...l, needs_review: false, review_reason: null } : l)))
+      setMsg(`Потвърдени редове: ${ids.length}.`)
+    }
+    setBusy(false)
+  }
+
   const pickerItems = [...[
     { key: 'company', label: 'Фирма' },
     { key: 'base', label: 'Стопанска база' },
@@ -445,6 +471,8 @@ export default function FertPlanning() {
 
       {error && <div className="banner err" role="alert">Грешка: {error}</div>}
       {msg && <div className="banner" role="status" style={{ background: 'var(--ok-bg)', borderColor: 'var(--ok-strong-bg)', color: 'var(--ok-ink)' }}>{msg}</div>}
+      <ReviewBanner count={reviewLines.length} bzs={reviewBzs} only={onlyReview} onToggle={() => setOnlyReview((v) => !v)}
+        shown={shownReview.length} onConfirmShown={() => void confirmLines(shownReview)} busy={busy} />
 
       <div className="filters">
         <label className="field grow">Търсене (име на БЗС)
@@ -538,8 +566,10 @@ export default function FertPlanning() {
                           const noRho = pr ? rhoOf(pr) == null : false
                           return (
                             <div key={l.line_id} style={{ marginBottom: 2 }}>
-                              <span className={`chip ${noRho ? 'warn' : ''}`} title={noRho ? 'Липсва плътност: активните вещества не се изчисляват' : undefined}>
-                                {pr?.name ?? '?'} · {fmtRateNum(l.rate_per_da)} {UNIT_LABEL[l.unit]}{noRho ? ' ⚠' : ''}
+                              <span className={`chip ${l.needs_review ? 'review' : noRho ? 'warn' : ''}`}
+                                title={[l.needs_review ? `За преглед: ${l.review_reason ?? 'сменена култура'}` : '', noRho ? 'Липсва плътност: активните вещества не се изчисляват' : ''].filter(Boolean).join(' · ') || undefined}>
+                                {l.needs_review ? `${REVIEW_ICON} ` : ''}{pr?.name ?? '?'} · {fmtRateNum(l.rate_per_da)} {UNIT_LABEL[l.unit]}{noRho ? ' ⚠' : ''}
+                                {l.needs_review && <ReviewOk what={pr?.name ?? 'реда'} disabled={busy} onConfirm={() => void confirmLines([l.line_id])} />}
                               </span>
                             </div>
                           )

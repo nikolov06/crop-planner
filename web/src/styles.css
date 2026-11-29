@@ -302,3 +302,10 @@ table.grid td.num input.cell-in { width: 72px; text-align: right; min-height: 26
 tr.lvl-total td { background: var(--surface-subtle); font-weight: 700; border-top: 2px solid var(--border, #ccc); }
 tr.lvl-base td { background: #e6eee8; font-weight: 700; }
 tr.lvl-crop td { background: #f3f7f4; font-weight: 600; }
+
+/* Смяна на култура: прозорецът е над формата за редакция; редове за преглед в планирането */
+.modal-backdrop.modal-top { z-index: 70; }
+.chip.review { background: #e6eef8; color: #1f3f66; box-shadow: inset 0 0 0 1px #b9cbe3; }
+.review-ok { all: unset; cursor: pointer; margin-left: 6px; padding: 0 5px; border-radius: 4px; font-weight: 700; color: var(--ok-ink); background: var(--ok-strong-bg); }
+.review-ok:hover { background: var(--ok-ink); color: #fff; }
+.review-ok:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

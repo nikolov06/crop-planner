@@ -5,6 +5,7 @@ import { ColumnPicker, useHiddenCols } from '../lib/columns'
 import { MultiFilter, anyToken } from '../lib/multifilter'
 import { downloadXlsx } from '../lib/xlsx'
 import { costPrz, fmtEuro, loadPrices, priceText, type Price } from '../lib/prices'
+import { REVIEW_ICON, ReviewBanner, ReviewOk, confirmReview } from '../lib/review'
 
 // ───────────────────────── типове ─────────────────────────
 type Stage = 't1' | 't2' | 'corrective' | 'total_herbicide_pre'
@@ -49,6 +50,8 @@ type Assign = {
   dose_per_da: number
   dose_unit: DoseUnit
   area_da: number
+  needs_review: boolean
+  review_reason: string | null
 }
 
 const STAGES: { key: Stage; label: string; short: string }[] = [
@@ -140,6 +143,7 @@ export default function PrzPlanning() {
   const [rmOpen, setRmOpen] = useState(false)
   const [rmStage, setRmStage] = useState<string>('all')
   const [rmProduct, setRmProduct] = useState<string>('all')
+  const [onlyReview, setOnlyReview] = useState(false)
 
   async function load() {
     setLoading(true)
@@ -156,7 +160,7 @@ export default function PrzPlanning() {
         fetchAll<Product>((f, t) => supabase.from('prz_product').select('prz_product_id,trade_name,function_groups,active_substances,holder,source,is_active').eq('is_active', true).order('trade_name').order('prz_product_id').range(f, t)),
         fetchAll<PName>((f, t) => supabase.from('prz_product_name').select('prz_product_id,name_norm').order('name_id').range(f, t)),
         fetchAll<Use>((f, t) => supabase.from('prz_use').select('prz_product_id,crop_id,dose_min,dose_max,dose_unit,phi_days,max_applications').not('crop_id', 'is', null).order('prz_use_id').range(f, t)),
-        fetchAll<Assign>((f, t) => supabase.from('planting_prz').select('planting_prz_id,planting_id,prz_product_id,stage,dose_per_da,dose_unit,area_da').order('planting_prz_id').range(f, t)),
+        fetchAll<Assign>((f, t) => supabase.from('planting_prz').select('planting_prz_id,planting_id,prz_product_id,stage,dose_per_da,dose_unit,area_da,needs_review,review_reason').order('planting_prz_id').range(f, t)),
       ])
       const pc = await loadPrices(season?.[0]?.season_id, 'prz')
       setPrices(pc.map); setPricesOk(pc.ok); setSeasonLabel(season?.[0]?.label ?? '')
@@ -234,6 +238,7 @@ export default function PrzPlanning() {
   const view = useMemo(() => {
     const n = q.trim().toLowerCase()
     const list = plantings.filter((p) => {
+      if (onlyReview && !(assignsByPlanting.get(p.planting_id) ?? []).some((a) => a.needs_review)) return false
       if (n && !p.field_name.toLowerCase().includes(n)) return false
       const eq = (k: string, v: string | null) => anyToken(fSel[k], (t) => (t === EMPTY ? !v : v === t))
       if (!eq('company', p.company_name) || !eq('base', p.farm_base_name) || !eq('crop', p.crop_name) || !eq('potential', p.potential_name) || !eq('tillage', p.tillage_name)) return false
@@ -264,7 +269,7 @@ export default function PrzPlanning() {
       return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'bg')) * dir
     })
     return list
-  }, [plantings, q, fSel, fArea, sort, assignsByPlanting])
+  }, [plantings, q, fSel, fArea, sort, assignsByPlanting, onlyReview])
 
   const activeFilters = (q ? 1 : 0) + Object.values(fSel).filter(Boolean).length + (fArea.min || fArea.max ? 1 : 0)
   const clearFilters = () => { setQ(''); setFSel({}); setFArea({ min: '', max: '' }) }
@@ -390,6 +395,8 @@ export default function PrzPlanning() {
       dose_per_da: preview.d,
       dose_unit: unit,
       area_da: p.planted_area_da,
+      needs_review: false, // ново назначаване на същия продукт = прегледан ред
+      review_reason: null,
     }))
     for (const part of chunks(rows, 200)) {
       const r = await supabase.from('planting_prz').upsert(part, { onConflict: 'planting_id,stage,prz_product_id' })
@@ -416,11 +423,11 @@ export default function PrzPlanning() {
 
   async function doRemove() {
     setBusy(true); setMsg(null); setError(null)
-    for (const part of chunks(selected.map((p) => p.planting_id), 100)) {
-      let qd = supabase.from('planting_prz').delete().in('planting_id', part)
-      if (rmStage !== 'all') qd = qd.eq('stage', rmStage)
-      if (rmProduct !== 'all') qd = qd.eq('prz_product_id', rmProduct)
-      const r = await qd
+    // през delete_plan_rows: премахнатите редове отиват в „Архив“ (масово / ръчно)
+    const ids = new Set(selected.map((p) => p.planting_id))
+    const rm = assigns.filter((a) => ids.has(a.planting_id) && (rmStage === 'all' || a.stage === rmStage) && (rmProduct === 'all' || a.prz_product_id === rmProduct)).map((a) => a.planting_prz_id)
+    if (rm.length) {
+      const r = await supabase.rpc('delete_plan_rows', { p_module: 'ppp', p_ids: rm, p_reason: rm.length > 1 ? 'bulk_delete' : 'manual_delete' })
       if (r.error) { setError(r.error.message); setBusy(false); return }
     }
     setMsg(`Премахнати назначения: ${rmCount}.`)
@@ -484,6 +491,25 @@ export default function PrzPlanning() {
     downloadXlsx(`ПРЗ_план_${seasonLabel.replace('/', '-')}.xlsx`, 'ПРЗ план', ['БЗС', 'Фирма', 'Стопанска база', 'Култура', 'Засята площ, дка', 'Етап', 'Продукт', 'Доза', 'Единица на дозата', 'Третирана площ, дка', 'Количество', 'Мярка', 'Доставчик', 'Цена', 'Единица на цената', 'Стойност, евро'], rows)
   }
 
+  // ── редове за преглед след смяна на култура ──
+  const reviewRows = useMemo(() => assigns.filter((a) => a.needs_review), [assigns])
+  const reviewBzs = useMemo(() => new Set(reviewRows.map((a) => a.planting_id)).size, [reviewRows])
+  const shownReview = useMemo(() => {
+    const ids = new Set(view.map((p) => p.planting_id))
+    return reviewRows.filter((a) => ids.has(a.planting_id)).map((a) => a.planting_prz_id)
+  }, [view, reviewRows])
+  async function confirmRows(ids: string[]) {
+    setBusy(true); setMsg(null); setError(null)
+    const err = await confirmReview('planting_prz', ids)
+    if (err) setError(err)
+    else {
+      const done = new Set(ids)
+      setAssigns((as) => as.map((a) => (done.has(a.planting_prz_id) ? { ...a, needs_review: false, review_reason: null } : a)))
+      setMsg(`Потвърдени редове: ${ids.length}.`)
+    }
+    setBusy(false)
+  }
+
   const pickerItems = [...[
     { key: 'company', label: 'Фирма' },
     { key: 'base', label: 'Стопанска база' },
@@ -504,6 +530,8 @@ export default function PrzPlanning() {
 
       {error && <div className="banner err" role="alert">Грешка: {error}</div>}
       {msg && <div className="banner" role="status" style={{ background: 'var(--ok-bg)', borderColor: 'var(--ok-strong-bg)', color: 'var(--ok-ink)' }}>{msg}</div>}
+      <ReviewBanner count={reviewRows.length} bzs={reviewBzs} only={onlyReview} onToggle={() => setOnlyReview((v) => !v)}
+        shown={shownReview.length} onConfirmShown={() => void confirmRows(shownReview)} busy={busy} />
 
       <div className="filters">
         <label className="field grow">Търсене (име на БЗС)
@@ -595,8 +623,10 @@ export default function PrzPlanning() {
                           const issue = issueOf(a)
                           return (
                             <div key={a.planting_prz_id} style={{ marginBottom: 2 }}>
-                              <span className={`chip ${issue ? 'warn' : ''}`} title={issue ?? undefined}>
-                                {prodById.get(a.prz_product_id)?.trade_name ?? '?'} · {fmtDose(a.dose_per_da)} {UNIT_LABEL[a.dose_unit]}{issue ? ' ⚠' : ''}
+                              <span className={`chip ${a.needs_review ? 'review' : issue ? 'warn' : ''}`}
+                                title={[a.needs_review ? `За преглед: ${a.review_reason ?? 'сменена култура'}` : '', issue ?? ''].filter(Boolean).join(' · ') || undefined}>
+                                {a.needs_review ? `${REVIEW_ICON} ` : ''}{prodById.get(a.prz_product_id)?.trade_name ?? '?'} · {fmtDose(a.dose_per_da)} {UNIT_LABEL[a.dose_unit]}{issue ? ' ⚠' : ''}
+                                {a.needs_review && <ReviewOk what={prodById.get(a.prz_product_id)?.trade_name ?? 'реда'} disabled={busy} onConfirm={() => void confirmRows([a.planting_prz_id])} />}
                               </span>
                             </div>
                           )
