@@ -1,4 +1,5 @@
--- СУХА ПРОБА (ROLLBACK) на migrations/20261130120000_crop_change_archive.sql.
+-- СУХА ПРОБА (ROLLBACK) на pending/20261130120000_crop_change_archive.sql
+-- (миграцията е в pending/, докато няма „да, push“; тогава се мести в migrations/).
 -- Пуска се от корена на проекта:
 --   psql "$(cat supabase/.temp/pooler-url)" -f supabase/pending/20261130120000_crop_change_archive_dry.sql
 -- Създава собствени тестови данни (база „ТЕСТ архив (проба)“, 11 БЗС „ТЕСТ-АРХ-…“, сортове и продукти „ТЕСТ …“)
@@ -6,7 +7,7 @@
 \set ON_ERROR_STOP on
 begin;
 
-\ir ../migrations/20261130120000_crop_change_archive.sql
+\ir 20261130120000_crop_change_archive.sql
 
 -- =====================================================================
 -- Тестови данни (като собственик на базата, без RLS). Идентификаторите са в настройки test.*
@@ -125,11 +126,17 @@ begin
   if (select count(*) from public.fertilization_stage where keep_on_crop_change) <> 2 then
     raise exception 'keep_on_crop_change трябва да е true за точно 2 етапа (Основно, Предсеитбено)';
   end if;
-  if not exists (select 1 from pg_proc where proname = 'apply_seed_import' and 'app.archive_reason=skip' = any(proconfig)) then
-    raise exception 'apply_seed_import не е с app.archive_reason = skip';
+  if not exists (select 1 from pg_proc where proname = 'apply_seed_import'
+                  and prosrc like '%set_config(''app.archive_reason'', ''skip'', true)%') then
+    raise exception 'apply_seed_import не задава app.archive_reason = skip';
   end if;
-  if not exists (select 1 from pg_proc where proname = 'undo_seed_import' and 'app.archive_reason=skip' = any(proconfig)) then
-    raise exception 'undo_seed_import не е с app.archive_reason = skip';
+  if not exists (select 1 from pg_proc where proname = 'undo_seed_import'
+                  and prosrc like '%set_config(''app.archive_reason'', ''skip'', true)%') then
+    raise exception 'undo_seed_import не задава app.archive_reason = skip';
+  end if;
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname in ('public', 'app') and exists (select 1 from unnest(p.proconfig) c where c like 'app.%')) then
+    raise exception 'Има функция със SET app.* на ниво функция (не е разрешено в Supabase)';
   end if;
   raise notice 'OK 0: етапи за запазване, импортът и отмяната са без архив';
 end $$;
