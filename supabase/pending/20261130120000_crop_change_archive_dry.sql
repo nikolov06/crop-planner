@@ -5,6 +5,7 @@
 -- Създава собствени тестови данни (база „ТЕСТ архив (проба)“, 11 БЗС „ТЕСТ-АРХ-…“, сортове и продукти „ТЕСТ …“)
 -- и проверява сценариите. Спира при първата грешка; при успех пише „ПРОБАТА Е УСПЕШНА“ и връща всичко (ROLLBACK).
 \set ON_ERROR_STOP on
+\pset pager off
 begin;
 
 \ir 20261130120000_crop_change_archive.sql
@@ -145,8 +146,11 @@ end $$;
 -- Оттук – като вписан администратор (през RLS)
 -- =====================================================================
 set local role authenticated;
-select set_config('request.jwt.claim.sub', current_setting('test.uid'), true);
-select set_config('request.jwt.claims', json_build_object('sub', current_setting('test.uid'), 'role', 'authenticated')::text, true);
+do $$
+begin
+  perform set_config('request.jwt.claim.sub', current_setting('test.uid'), true);
+  perform set_config('request.jwt.claims', json_build_object('sub', current_setting('test.uid'), 'role', 'authenticated')::text, true);
+end $$;
 
 -- 9. Прилепител (source = 'own') следва коктейла си
 do $$
