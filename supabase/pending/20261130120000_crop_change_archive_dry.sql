@@ -485,5 +485,42 @@ begin
   raise notice 'OK 8: purge_plan_archive – % → % реда', v_cnt, v_left;
 end $$;
 
-do $$ begin raise notice 'ПРОБАТА Е УСПЕШНА'; end $$;
+-- 13. Сесийните променливи app.* не остават след RPC-тата (пулирани връзки)
+-- 13а. В кода на функциите всяко set_config('app.…') е с is_local = true
+do $$
+declare v_bad text;
+begin
+  select string_agg(p.oid::regprocedure::text || ': ' || m[1], '; ') into v_bad
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace and n.nspname in ('public', 'app')
+    cross join lateral regexp_matches(p.prosrc, '(set_config\(\s*''app\.[^;]*\))', 'g') m
+   where m[1] !~ ',\s*true\s*\)$';
+  if v_bad is not null then raise exception '13а: set_config без is_local = true: %', v_bad; end if;
+  raise notice 'OK 13а: всички set_config(''app.…'') са с is_local = true';
+end $$;
+
+-- 13б. След всички RPC-та в тази транзакция променливите са празни
+do $$
+begin
+  if coalesce(current_setting('app.archive_reason', true), '') <> ''
+     or coalesce(current_setting('app.crop_change_event_id', true), '') <> '' then
+    raise exception '13б: след RPC-тата остана app.archive_reason = „%“, app.crop_change_event_id = „%“',
+      current_setting('app.archive_reason', true), current_setting('app.crop_change_event_id', true);
+  end if;
+  raise notice 'OK 13б: след RPC-тата app.archive_reason и app.crop_change_event_id са празни';
+end $$;
+
+rollback;
+
+-- 13в. В нова транзакция на същата връзка – празни
+begin;
+do $$
+begin
+  if coalesce(current_setting('app.archive_reason', true), '') <> ''
+     or coalesce(current_setting('app.crop_change_event_id', true), '') <> '' then
+    raise exception '13в: в нова транзакция app.archive_reason = „%“', current_setting('app.archive_reason', true);
+  end if;
+  raise notice 'OK 13в: в нова транзакция app.archive_reason и app.crop_change_event_id са празни';
+  raise notice 'ПРОБАТА Е УСПЕШНА';
+end $$;
 rollback;
