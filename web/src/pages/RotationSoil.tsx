@@ -114,12 +114,12 @@ export function SoilCell({ sa, r, k, edit }: { sa: SoilApi; r: SoilRowLike; k: S
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }} title={title}>
       {edit ? (
-        <select className="input fi" aria-label={`${k === 'type' ? 'Тип почва' : k === 'tex' ? 'Механичен състав' : 'Дълбочина'} ${r.field_name}`}
+        <select className="input fi" style={k === 'type' ? { maxWidth: 240 } : undefined} aria-label={`${k === 'type' ? 'Тип почва' : k === 'tex' ? 'Механичен състав' : 'Дълбочина'} ${r.field_name}`}
           value={curId ?? ''} onChange={(e) => void sa.save(r, k, e.target.value)}>
           {curId == null && <option value="">—</option>}
           {opts.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
-      ) : <span>{val ?? <span className="empty">{noMap ? 'няма данни' : '—'}</span>}</span>}
+      ) : <span className={k === 'type' ? 'soil-name' : undefined}>{val ?? <span className="empty">{noMap ? 'няма данни' : '—'}</span>}</span>}
       {k === 'type' && s.soil_is_mixed && <span className="chip" style={MANUAL_STYLE} title={`Смесено поле – ${mix}`}>смесено</span>}
       {manual && <span className="chip warn" style={MANUAL_STYLE} title={noMap ? 'Попълнено ръчно – няма данни от картата' : `По картата: ${mapVal ?? '—'}`}>{noMap ? 'ръчно (без карта)' : 'ръчно'}</span>}
       {edit && k === 'type' && !noMap && isManual(s) && (
