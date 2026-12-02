@@ -209,7 +209,10 @@ export default function SeedPlanning() {
     setBusy(true); setMsg(null); setError(null)
     const ids = selected.map((p) => p.planting_id)
     const origin = batchId ? originByBatch.get(batchId) ?? null : null
-    const del = await supabase.from('planting_seed').delete().in('planting_id', ids)
+    // смяна на сорта: старите редове се махат без архив (културата не се сменя)
+    const del = selSeedIds.length
+      ? await supabase.rpc('delete_plan_rows', { p_module: 'seed', p_ids: selSeedIds, p_reason: 'skip' })
+      : { error: null }
     if (del.error) { setError(del.error.message); setBusy(false); return }
     const rows = selected.filter((p) => (p.planted_area_da ?? 0) > 0).map((p) => ({
       organization_id: p.organization_id,
@@ -287,7 +290,10 @@ export default function SeedPlanning() {
   async function clearSeeds() {
     if (selected.length === 0) return
     setBusy(true); setMsg(null); setError(null)
-    const del = await supabase.from('planting_seed').delete().in('planting_id', selected.map((p) => p.planting_id))
+    // изчистването е премахване на план → в архива
+    const del = selSeedIds.length
+      ? await supabase.rpc('delete_plan_rows', { p_module: 'seed', p_ids: selSeedIds, p_reason: selSeedIds.length > 1 ? 'bulk_delete' : 'manual_delete' })
+      : { error: null }
     if (del.error) setError(del.error.message)
     else { setMsg(`Изчистени семена за ${selected.length} БЗС.`); setSel(new Set()); await load() }
     setBusy(false)

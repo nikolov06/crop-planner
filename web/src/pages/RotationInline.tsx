@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useConfirm } from '../lib/confirm'
 import { supabase } from '../lib/supabase'
+import { useCropChange } from '../lib/CropChangeDialog'
+import { resultText } from '../lib/cropchange'
 
 // Редакция по колони директно в таблицата „Сеитбооборот“ (след отключване на колоната).
 // Данните за редакцията се зареждат при първото отключване; записът е по клетка, веднага.
@@ -26,7 +27,7 @@ const prevKey = (k: number) => (['crop', 'crop_prev1', 'crop_prev2', 'crop_prev3
 
 export function useInlineEdit(enabled: boolean, patch: (fieldId: string, p: RowPatch) => void, report: (m: string | null, isErr: boolean) => void) {
   const [ready, setReady] = useState(false)
-  const [ask, confirmNode] = useConfirm()
+  const [changeCrop, confirmNode] = useCropChange()
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const [crops, setCrops] = useState<Opt[]>([])
   const [tills, setTills] = useState<Opt[]>([])
@@ -116,19 +117,17 @@ export function useInlineEdit(enabled: boolean, patch: (fieldId: string, p: RowP
     const p = plOf(r.field_id, off)
     if (!p) return report('Няма запис за този сезон – културата не може да се добави оттук (използвай ✎ или „+ Ново БЗС“ за текущия сезон).', true)
     if (!cropId || cropId === p.crop_id) return
-    const cnt = await supabase.from('planting_seed').select('planting_id', { count: 'exact', head: true }).eq('planting_id', p.planting_id)
-    const n = cnt.count ?? 0
-    if (n > 0) {
-      if (!await ask(`Смяната на културата изтрива ${n} ред(а) със сортове за този сезон на „${r.field_name}“. Продължаваш ли?`, { ok: 'Смени културата', danger: true })) return
-      const d = await supabase.from('planting_seed').delete().eq('planting_id', p.planting_id)
-      if (d.error) return report(d.error.message, true)
-    }
-    const x = await supabase.from('field_planting').update({ crop_id: cropId }).eq('planting_id', p.planting_id).select('planting_id')
-    if (x.error) return report(x.error.message, true)
-    if (!x.data?.length) return report('Не е записано – вероятно нямате права или периодът е заключен.', true)
+    const name = crops.find((c) => c.id === cropId)?.label ?? ''
+    let res
+    try {
+      res = await changeCrop([p.planting_id], cropId, name)
+    } catch (e) { return report((e as Error).message, true) }
+    if (!res) return
+    if (!res.changed) return report('Не е записано – вероятно нямате права или периодът е заключен.', true)
     p.crop_id = cropId
-    const name = crops.find((c) => c.id === cropId)?.label ?? null
-    patch(r.field_id, { [prevKey(off)]: name, ...(off === 0 && n > 0 ? { seeds: [] } : {}) } as RowPatch); report(null, false)
+    const seedsGone = res.archived > 0
+    patch(r.field_id, { [prevKey(off)]: name, ...(off === 0 && seedsGone ? { seeds: [] } : {}) } as RowPatch)
+    report(res.archived || res.kept ? `„${r.field_name}“: ${resultText(res, name)}` : null, false)
   }
   async function setTillage(r: RowLike, which: 1 | 2, v: string) {
     const p = plOf(r.field_id, 0)
