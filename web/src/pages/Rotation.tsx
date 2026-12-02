@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
 import { fmtArea, fmtDka, fmtInt, fmtRate, cropColor, cropLabel } from '../lib/format'
 import { downloadXlsx, type Cell } from '../lib/xlsx'
@@ -292,7 +292,8 @@ export default function Rotation() {
     })
     downloadXlsx(`Сеитбооборот_${(seasonLabel ?? '').replace('/', '-')}.xlsx`, 'Сеитбооборот', head, out)
   }
-  const shownCols = COLS.filter((c) => c.key === 'field_name' || colPrefs.vis(c.key))
+  // наименованието е винаги първо (закрепено вляво); останалите – в реда, избран в ⚙
+  const shownCols = [COLS[0], ...colPrefs.ordered(COLS.slice(1))].filter((c) => c.key === 'field_name' || colPrefs.vis(c.key))
   const vis = (k: ColKey) => colPrefs.vis(k)
 
   return (
@@ -363,8 +364,9 @@ export default function Rotation() {
                 <th key={c.key} className={c.kind === 'num' ? 'num' : ''}>
                   <button onClick={() => toggleSort(c.key)}>{label[c.key]} {arrow(c.key)}</button>
                   {c.key === 'field_name' && (
-                    <ColumnPicker items={COLS.filter((x) => x.key !== 'field_name').map((x) => ({ key: x.key, label: label[x.key] }))}
-                      hidden={colPrefs.hidden} onToggle={colPrefs.toggle} onShowAll={colPrefs.showAll} />
+                    <ColumnPicker items={colPrefs.ordered(COLS.slice(1)).map((x) => ({ key: x.key, label: label[x.key] }))}
+                      hidden={colPrefs.hidden} onToggle={colPrefs.toggle} onShowAll={colPrefs.showAll}
+                      onReorder={colPrefs.setOrder} onResetOrder={colPrefs.order.length ? colPrefs.resetOrder : undefined} />
                   )}
                 </th>
               ))}
@@ -403,27 +405,32 @@ export default function Rotation() {
                         {unl('field_name') ? <span onClick={stop}><InlineName ie={ie} r={r} /></span> : <span className="name-text" title={r.field_name}>{r.field_name}</span>}
                       </span>
                     </td>
-                    {vis('company') && (<td>{r.company_name ?? <span className="empty">—</span>}</td>)}
-                    {vis('base') && (<td>{r.farm_base_name ?? <span className="empty">—</span>}</td>)}
-                    {vis('settlement') && (<td>{r.settlement_name ?? ''}</td>)}
-                    {vis('soil') && (<td onClick={soilOn ? stop : undefined}><SoilCell sa={sa} r={r} k="type" edit={soilOn} /></td>)}
-                    {vis('soiltex') && (<td onClick={soilOn ? stop : undefined}><SoilCell sa={sa} r={r} k="tex" edit={soilOn} /></td>)}
-                    {vis('soildep') && (<td onClick={soilOn ? stop : undefined}><SoilCell sa={sa} r={r} k="dep" edit={soilOn} /></td>)}
-                    {vis('area') && (<td className="num" onClick={unl('area') ? stop : undefined}>{unl('area') ? <InlineArea ie={ie} r={r} /> : fmtDka(r.area_da)}</td>)}
-                    {vis('legal') && (<td className="num" onClick={legalOn ? stop : undefined}>{legalOn ? <LegalInput le={le} r={r} which="legal" /> : (r.legal_area_dka != null ? fmtDka(r.legal_area_dka) : <span className="empty">—</span>)}</td>)}
-                    {vis('buffer') && (<td className="num" onClick={legalOn ? stop : undefined}>{legalOn ? <LegalInput le={le} r={r} which="buffer" /> : (r.fcy_id ? fmtDka(r.buffer_strip_dka ?? 0) : <span className="empty">—</span>)}</td>)}
-                    {vis('wobuf') && (<td className="num" style={WOBUF_CELL_STYLE}><WoBufferCell r={r} /></td>)}
-                    {vis('crop') && (<td onClick={unl('crop') ? stop : undefined}>{unl('crop') ? <InlineCrop ie={ie} r={r} off={0} /> : <><CropCell crop={r.crop} main />{(r.n_second_crops ?? 0) > 0 && <> <span className="chip">+{r.n_second_crops}</span></>}</>}</td>)}
-                    {vis('p1') && (<td><CropCell crop={r.crop_prev1} /></td>)}
-                    {vis('p2') && (<td><CropCell crop={r.crop_prev2} /></td>)}
-                    {vis('p3') && (<td><CropCell crop={r.crop_prev3} /></td>)}
-                    {vis('p4') && (<td><CropCell crop={r.crop_prev4} /></td>)}
-                    {vis('potential') && (<td>{r.potential ?? <span className="empty">—</span>}</td>)}
-                    {vis('tillage') && (<td onClick={unl('tillage') ? stop : undefined}>{unl('tillage') ? <InlineTillage ie={ie} r={r} /> : (r.tillage ?? <span className="empty">—</span>)}</td>)}
-                    {vis('variety') && (<td>{s0?.variety ? <>{s0.variety}{seeds.length > 1 && <> <span className="chip">+{seeds.length - 1}</span></>}</> : <span className="empty">—</span>}</td>)}
-                    {vis('repro') && (<td>{s0?.reproduction ?? <span className="empty">—</span>}</td>)}
-                    {vis('rate') && (<td className="num">{s0?.rate != null ? fmtRate(s0.rate, s0.rate_basis) : <span className="empty">—</span>}</td>)}
-                    {vis('rate2') && (<td className="num" title={s0 && s0.rate_basis !== 'seeds_da' && s0.kg_da == null ? 'Няма партида с мин. данни (МХЗ и кълняемост)' : undefined}>{seedRate2(s0)?.text ?? <span className="empty">—</span>}</td>)}
+                    {(() => {
+                      const cells: Partial<Record<ColKey, () => ReactNode>> = {
+                      company: () => <td>{r.company_name ?? <span className="empty">—</span>}</td>,
+                      base: () => <td>{r.farm_base_name ?? <span className="empty">—</span>}</td>,
+                      settlement: () => <td>{r.settlement_name ?? ''}</td>,
+                      soil: () => <td onClick={soilOn ? stop : undefined}><SoilCell sa={sa} r={r} k="type" edit={soilOn} /></td>,
+                      soiltex: () => <td onClick={soilOn ? stop : undefined}><SoilCell sa={sa} r={r} k="tex" edit={soilOn} /></td>,
+                      soildep: () => <td onClick={soilOn ? stop : undefined}><SoilCell sa={sa} r={r} k="dep" edit={soilOn} /></td>,
+                      area: () => <td className="num" onClick={unl('area') ? stop : undefined}>{unl('area') ? <InlineArea ie={ie} r={r} /> : fmtDka(r.area_da)}</td>,
+                      legal: () => <td className="num" onClick={legalOn ? stop : undefined}>{legalOn ? <LegalInput le={le} r={r} which="legal" /> : (r.legal_area_dka != null ? fmtDka(r.legal_area_dka) : <span className="empty">—</span>)}</td>,
+                      buffer: () => <td className="num" onClick={legalOn ? stop : undefined}>{legalOn ? <LegalInput le={le} r={r} which="buffer" /> : (r.fcy_id ? fmtDka(r.buffer_strip_dka ?? 0) : <span className="empty">—</span>)}</td>,
+                      wobuf: () => <td className="num" style={WOBUF_CELL_STYLE}><WoBufferCell r={r} /></td>,
+                      crop: () => <td onClick={unl('crop') ? stop : undefined}>{unl('crop') ? <InlineCrop ie={ie} r={r} off={0} /> : <><CropCell crop={r.crop} main />{(r.n_second_crops ?? 0) > 0 && <> <span className="chip">+{r.n_second_crops}</span></>}</>}</td>,
+                      p1: () => <td><CropCell crop={r.crop_prev1} /></td>,
+                      p2: () => <td><CropCell crop={r.crop_prev2} /></td>,
+                      p3: () => <td><CropCell crop={r.crop_prev3} /></td>,
+                      p4: () => <td><CropCell crop={r.crop_prev4} /></td>,
+                      potential: () => <td>{r.potential ?? <span className="empty">—</span>}</td>,
+                      tillage: () => <td onClick={unl('tillage') ? stop : undefined}>{unl('tillage') ? <InlineTillage ie={ie} r={r} /> : (r.tillage ?? <span className="empty">—</span>)}</td>,
+                      variety: () => <td>{s0?.variety ? <>{s0.variety}{seeds.length > 1 && <> <span className="chip">+{seeds.length - 1}</span></>}</> : <span className="empty">—</span>}</td>,
+                      repro: () => <td>{s0?.reproduction ?? <span className="empty">—</span>}</td>,
+                      rate: () => <td className="num">{s0?.rate != null ? fmtRate(s0.rate, s0.rate_basis) : <span className="empty">—</span>}</td>,
+                      rate2: () => <td className="num" title={s0 && s0.rate_basis !== 'seeds_da' && s0.kg_da == null ? 'Няма партида с мин. данни (МХЗ и кълняемост)' : undefined}>{seedRate2(s0)?.text ?? <span className="empty">—</span>}</td>,
+                      }
+                      return shownCols.filter((c) => c.key !== 'field_name').map((c) => <Fragment key={c.key}>{cells[c.key]?.()}</Fragment>)
+                    })()}
                     <td className="act" onClick={stop}>
                       <button className="btn outline" style={{ minHeight: 28, padding: '0 7px' }} title="Редакция" aria-label={`Редакция ${r.field_name}`} onClick={() => setModal({ kind: 'edit', id: r.field_id, name: r.field_name })}>✎</button>
                     </td>
