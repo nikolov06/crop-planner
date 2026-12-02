@@ -27,6 +27,8 @@ export type Variety = {
   /** технология на хибрида: Lin | HO и CLP | CL | SX | CONV */
   oil_type?: string | null; herbicide_tech?: string | null
   is_active?: boolean
+  /** селекционер (seed_breeder) */
+  breeder_id?: number | null
 }
 export type Batch = {
   batch_id: string

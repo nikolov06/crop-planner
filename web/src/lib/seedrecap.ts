@@ -29,10 +29,12 @@ export type RecapInput = {
   oil?: string | null
   herb?: string | null
   planned?: string | null
+  /** селекционер на хибрида (от сорта) */
+  breeder?: string | null
 }
 export type Qty = { packs: number; t: number }
 export type RecapNode = {
-  level: 'base' | 'crop' | 'variety' | 'total'
+  level: 'base' | 'breeder' | 'crop' | 'variety' | 'total'
   key: string
   label: string
   n: number
@@ -59,6 +61,7 @@ export type RecapNode = {
   oil?: string | null
   herb?: string | null
   planned?: string[]
+  breeder?: string | null
   children: RecapNode[]
 }
 
@@ -93,7 +96,7 @@ function leaf(rows: RecapInput[], price: SeedPrice | undefined): RecapNode {
     order: perUnit(u, ord), unit: u, price,
     value: cost.value == null ? null : round2(cost.value),
     priceMissing: !noQty && (!price || cost.value == null), unitMismatch: cost.mismatch, missingQty, missingWhat: [...what], noQty,
-    oil: r0.oil ?? null, herb: r0.herb ?? null,
+    oil: r0.oil ?? null, herb: r0.herb ?? null, breeder: r0.breeder ?? null,
     planned: [...new Set(rows.map((r) => r.planned).filter((x): x is string => !!x))].sort(),
     children: [],
   }
@@ -169,7 +172,7 @@ export type OrderLine = {
   supplier: string | null; price: SeedPrice | undefined; value: number | null; mismatch: boolean
   /** БЗС без данни и какво липсва */
   missing: number; missingWhat: string[]
-  oil: string | null; herb: string | null; planned: string[]
+  oil: string | null; herb: string | null; planned: string[]; breeder: string | null
 }
 export function orderLines(tree: RecapNode): OrderLine[] {
   const out: OrderLine[] = []
@@ -178,7 +181,7 @@ export function orderLines(tree: RecapNode): OrderLine[] {
     const q = (x: Qty) => (v.noQty ? null : u === 'packs' ? x.packs : x.t)
     out.push({ base: ba.label, crop: cr.label, variety: v.label, unit: u, bzs: v.n, area: v.area, need: q(v.need), withOverage: q(v.withOverage), order: q(v.order),
       supplier: v.price?.supplier ?? null, price: v.price, value: v.value, mismatch: v.unitMismatch, missing: v.missingQty, missingWhat: v.missingWhat,
-      oil: v.oil ?? null, herb: v.herb ?? null, planned: v.planned ?? [] })
+      oil: v.oil ?? null, herb: v.herb ?? null, planned: v.planned ?? [], breeder: v.breeder ?? null })
   }
   return out.sort((a, b) => a.base.localeCompare(b.base, 'bg') || (a.supplier ?? '').localeCompare(b.supplier ?? '', 'bg') || a.variety.localeCompare(b.variety, 'bg'))
 }
@@ -211,4 +214,72 @@ export function cropTotals(lines: OrderLine[]): CropTotal[] {
     need: anyQty ? t.need : null, withOverage: anyQty ? t.withOverage : null, order: anyQty ? t.order : null,
     value: anyValue ? t.value : null,
   }))
+}
+
+/** По селекционер (за преговори): сума на редовете Сорт × База – дка, за заявка (торби и т), стойност. */
+export type BreederTotal = { breeder: string | null; varieties: number; bzs: number; area: number; order: Qty; value: number | null; priceMissing: boolean; missing: number }
+export function breederTotals(tree: RecapNode): BreederTotal[] {
+  const m = new Map<string, BreederTotal & { anyValue: boolean; vs: Set<string> }>()
+  for (const ba of tree.children) for (const cr of ba.children) for (const v of cr.children) {
+    const k = v.breeder ?? ''
+    const x = m.get(k) ?? { breeder: v.breeder ?? null, varieties: 0, bzs: 0, area: 0, order: zero(), value: 0, priceMissing: false, missing: 0, anyValue: false, vs: new Set<string>() }
+    x.vs.add(v.key); x.bzs += v.n; x.area += v.area; x.order = add(x.order, v.order); x.missing += v.missingQty
+    if (v.value != null) { x.value = round2((x.value ?? 0) + v.value); x.anyValue = true }
+    x.priceMissing ||= v.priceMissing
+    m.set(k, x)
+  }
+  return [...m.values()]
+    .sort((a, b) => (a.breeder == null ? 1 : 0) - (b.breeder == null ? 1 : 0) || (a.breeder ?? '').localeCompare(b.breeder ?? '', 'bg'))
+    .map(({ anyValue, vs, ...x }) => ({ ...x, varieties: vs.size, value: anyValue ? x.value : null }))
+}
+
+/** Групиране на рекапитулацията на екрана. Заявката винаги се закръгля за Сорт × База. */
+export type RecapGroup = 'base' | 'breeder' | 'breeder_base'
+export const RECAP_GROUPS: { value: RecapGroup; label: string }[] = [
+  { value: 'base', label: 'База' },
+  { value: 'breeder', label: 'Селекционер' },
+  { value: 'breeder_base', label: 'Селекционер → База' },
+]
+const NO_BREEDER = '— без селекционер'
+const byLabelNoneLast = (a: RecapNode, b: RecapNode) => (a.label === NO_BREEDER ? 1 : 0) - (b.label === NO_BREEDER ? 1 : 0) || a.label.localeCompare(b.label, 'bg')
+
+/** Един сорт през няколко бази: сума на редовете Сорт × База (всеки е закръглен поотделно), без да се закръгля пак. */
+function mergeVariety(key: string, leaves: RecapNode[]): RecapNode {
+  const v0 = leaves[0]
+  const n = sumNodes('variety', key, v0.label, leaves)
+  let wSum = 0, wArea = 0
+  for (const l of leaves) if (l.avgRate != null) { wSum += l.avgRate * l.area; wArea += l.area }
+  return {
+    ...n, children: [], unit: v0.unit, price: v0.price, rateUnit: v0.rateUnit, avgRate: wArea > 0 ? wSum / wArea : null,
+    oil: v0.oil ?? null, herb: v0.herb ?? null, breeder: v0.breeder ?? null,
+    planned: [...new Set(leaves.flatMap((l) => l.planned ?? []))].sort(),
+  }
+}
+
+/** Селекционер → Култура → Сорт (сортът сумира базите) или Селекционер → База → Култура → Сорт. */
+export function buildSeedRecapByBreeder(rows: RecapInput[], prices: Map<string, SeedPrice>, withBase: boolean): RecapNode {
+  const group = <T,>(xs: T[], f: (x: T) => string) => {
+    const m = new Map<string, T[]>()
+    for (const x of xs) { const k = f(x); m.set(k, [...(m.get(k) ?? []), x]) }
+    return m
+  }
+  const crops = (prefix: string, rs: RecapInput[], perBase: boolean): RecapNode[] => {
+    const out: RecapNode[] = []
+    for (const [cr, crRows] of group(rs, (r) => r.crop)) {
+      const vars = [...group(crRows, (r) => r.varietyId).values()].map((vr) => {
+        const leaves = [...group(vr, (r) => r.base).values()].map((b) => leaf(b, prices.get(b[0].varietyId)))
+        return perBase ? leaves[0] : mergeVariety(vr[0].varietyId, leaves)
+      }).sort(byLabel)
+      out.push(sumNodes('crop', `${prefix}|${cr}`, cr, vars))
+    }
+    return out.sort(byLabel)
+  }
+  const top: RecapNode[] = []
+  for (const [br, brRows] of group(rows, (r) => r.breeder ?? NO_BREEDER)) {
+    const kids = withBase
+      ? [...group(brRows, (r) => r.base).entries()].map(([ba, baRows]) => sumNodes('base', `${br}|${ba}`, ba, crops(`${br}|${ba}`, baRows, true))).sort(byLabel)
+      : crops(br, brRows, false)
+    top.push(sumNodes('breeder', br, br, kids))
+  }
+  return sumNodes('total', 'total', 'ОБЩО', top.sort(byLabelNoneLast))
 }

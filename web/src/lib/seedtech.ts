@@ -15,13 +15,11 @@ export const isSunflower = (cropName: string | null | undefined) => (cropName ??
 // отделна дума: преди и след нея няма буква или цифра (латиница или кирилица)
 const word = (alts: string) => new RegExp(`(^|[^0-9A-Za-zА-Яа-яЁё])(${alts})(?=$|[^0-9A-Za-zА-Яа-яЁё])`, 'i')
 const RE_HO = word('HO')
-const RE_CLP = word('CLP|CPL')
+const RE_CLP = word('CLP|CPL') // „CPL“ е честа грешка за CLP
 const RE_CL = word('CL')
-const RE_SX = word('SX|EXP|HTS|SU|SH')
+const RE_SX = word('SX|SU|HTS|EXP')
 const RE_EXPRESS = /express/i
 const RE_CLEARFIELD_PLUS = /clearfield\s*plus/i
-// Pioneer: P64 HE… = HO + Express, P64 LE… = Lin + Express, P64 LP… = Lin + Clearfield Plus
-const RE_PIONEER = /^\s*P\s*64\s*(HE|LE|LP)/i
 
 /** „HO / SX“, „Lin / CLP“, „HO“ от колоната technology на сорта. */
 export function parseTechnology(t: string | null | undefined): { oil: OilType | null; herb: HerbTech | null } {
@@ -32,18 +30,34 @@ export function parseTechnology(t: string | null | undefined): { oil: OilType | 
   return { oil, herb }
 }
 
-/** Тип масло и хербицидна технология на сорт: попълнената колона technology е с предимство, после правилата по името. */
+/** Тип масло и хербицидна технология на сорт – само по ясни правила, без предположения:
+ *  попълнената колона technology е с предимство; после в името: HO → HO; CLP / CPL / Clearfield Plus → CLP; CL → CL;
+ *  SX / SU / HTS / EXP / Express → SX; иначе празно (попълва се ръчно). Lin не се извежда от името. */
 export function guessVarietyTech(cropName: string | null | undefined, name: string, technology?: string | null): { oil_type: OilType | null; herbicide_tech: HerbTech | null } {
   if (!isSunflower(cropName)) return { oil_type: null, herbicide_tech: null }
   const t = parseTechnology(technology)
-  const pio = RE_PIONEER.exec(name)?.[1]?.toUpperCase()
-  const oil: OilType = t.oil ?? (RE_HO.test(name) || pio === 'HE' ? 'HO' : 'Lin')
-  const herb: HerbTech = t.herb ?? (
-    RE_CLP.test(name) || RE_CLEARFIELD_PLUS.test(name) || pio === 'LP' ? 'CLP'
+  const oil: OilType | null = t.oil ?? (RE_HO.test(name) ? 'HO' : null)
+  const herb: HerbTech | null = t.herb ?? (
+    RE_CLP.test(name) || RE_CLEARFIELD_PLUS.test(name) ? 'CLP'
       : RE_CL.test(name) ? 'CL'
-        : RE_SX.test(name) || RE_EXPRESS.test(name) || pio === 'HE' || pio === 'LE' ? 'SX'
-          : 'CONV')
+        : RE_SX.test(name) || RE_EXPRESS.test(name) ? 'SX'
+          : null)
   return { oil_type: oil, herbicide_tech: herb }
+}
+
+/** Селекционер: старият текст в variety.breeder (по псевдонимите) → префикс в името → празно. Същото като app.guess_breeder. */
+export type Breeder = { breeder_id: number; name: string; short_name?: string | null; prefixes: string[]; aliases: string[]; is_active?: boolean }
+export function guessBreeder(breederText: string | null | undefined, name: string, breeders: Breeder[]): number | null {
+  const t = (breederText ?? '').trim().toUpperCase()
+  if (t) {
+    const b = [...breeders].sort((x, y) => x.breeder_id - y.breeder_id).find((x) => x.aliases.some((a) => a.trim().toUpperCase() === t))
+    if (b) return b.breeder_id
+  }
+  const n = name.trim().toUpperCase()
+  const hits = breeders.filter((b) => b.is_active !== false).flatMap((b) => b.prefixes.map((px) => ({ b, px: px.toUpperCase() })))
+    .filter(({ px }) => n.startsWith(px) && (/[0-9]$/.test(px) || !/[A-ZА-ЯЁ]/i.test(n.charAt(px.length))))
+    .sort((x, y) => y.px.length - x.px.length || x.b.breeder_id - y.b.breeder_id)
+  return hits[0]?.b.breeder_id ?? null
 }
 
 /** Планирана технология срещу типа масло на назначения хибрид. */

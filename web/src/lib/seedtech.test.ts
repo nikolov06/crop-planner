@@ -1,8 +1,8 @@
 // Технология на хибрида и планирана технология на БЗС. Пускане: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { guessVarietyTech, parseOilType, parseTechnology, planMatch, planMatchAll, sortForPlan } from './seedtech.ts'
-import { buildSeedRecap, oilSubtotals, orderLines, type RecapInput } from './seedrecap.ts'
+import { guessBreeder, guessVarietyTech, parseOilType, parseTechnology, planMatch, planMatchAll, sortForPlan, type Breeder } from './seedtech.ts'
+import { breederTotals, buildSeedRecap, buildSeedRecapByBreeder, oilSubtotals, orderLines, type RecapInput } from './seedrecap.ts'
 
 const SF = 'СЛЪНЧОГЛЕД'
 const g = (name: string, technology?: string | null) => {
@@ -10,49 +10,69 @@ const g = (name: string, technology?: string | null) => {
   return `${r.oil_type}/${r.herbicide_tech}`
 }
 
-test('разпознаване от името – примерите от заданието', () => {
+test('разпознаване – примерите от заданието (само ясни правила)', () => {
   assert.equal(g('LG 50.540 CLP HO'), 'HO/CLP')
-  assert.equal(g('LG 50.479 SX'), 'Lin/SX')
-  assert.equal(g('СИ Капричио AR HO'), 'HO/CONV')
-  // в базата е „Lin / SX“: LE при Pioneer е Express
-  assert.equal(g('P64 LE 162+Артемид'), 'Lin/SX')
+  assert.equal(g('LG 50.479 SX'), 'null/SX')              // Lin не се извежда от името
+  assert.equal(g('LG 50.479 SX', 'Lin / SX'), 'Lin/SX')   // а от колоната technology
+  assert.equal(g('СИ Капричио AR HO'), 'HO/null')         // без „Конвенционален“ по подразбиране
   assert.equal(g('P64 LE 162+Артемид', 'Lin / SX'), 'Lin/SX')
 })
 
-test('разпознаване: Pioneer HE / LE / LP, със и без интервали', () => {
-  assert.equal(g('P64 HE188'), 'HO/SX')
-  assert.equal(g('P 64 HE 133'), 'HO/SX')
-  assert.equal(g('P64LE136'), 'Lin/SX')
-  assert.equal(g('P64LP130'), 'Lin/CLP')
-  assert.equal(g('P64LP170 Clearfield Plus'), 'Lin/CLP')
+test('без предположения: префиксите на Pioneer и „VO“ не значат нищо', () => {
+  assert.equal(g('P64 HE188'), 'null/null')
+  assert.equal(g('P64LE136'), 'null/null')
+  assert.equal(g('P64LP130'), 'null/null')
+  assert.equal(g('Експерто CL VO'), 'null/CL')
+  assert.equal(g('ТАЛЕНТО'), 'null/null')
+  assert.equal(g('LG 50.459 SH HO'), 'HO/null')           // SH не е правило
 })
 
-test('разпознаване: CLP / CPL / CL / Express / EXP / HTS / SU / SH', () => {
-  assert.equal(g('АКОРДИС CPL'), 'Lin/CLP')
-  assert.equal(g('Оазис CLP'), 'Lin/CLP')
+test('ясни означения: CLP / CPL / Clearfield Plus / CL / SX / SU / HTS / EXP / Express', () => {
+  assert.equal(g('АКОРДИС CPL'), 'null/CLP')
+  assert.equal(g('Оазис CLP'), 'null/CLP')
+  assert.equal(g('P64LP170 Clearfield Plus'), 'null/CLP')
   assert.equal(g('DELICIO CLP HO'), 'HO/CLP')
-  assert.equal(g('Експерто CL VO'), 'Lin/CL') // VO не е признак – HO се задава ръчно
-  assert.equal(g('Субео Exp VO'), 'Lin/SX')
-  assert.equal(g('СУМИКО HTS'), 'Lin/SX')
-  assert.equal(g('ЕС ЦЕЙЛОН SU'), 'Lin/SX')
-  assert.equal(g('LG 50.459 SH HO'), 'HO/SX')
-  assert.equal(g('Some Express hybrid'), 'Lin/SX')
-  assert.equal(g('ТАЛЕНТО'), 'Lin/CONV')
-  assert.equal(g('LID 50.53'), 'Lin/CONV')
+  assert.equal(g('Субео Exp VO'), 'null/SX')
+  assert.equal(g('СУМИКО HTS'), 'null/SX')
+  assert.equal(g('ЕС ЦЕЙЛОН SU'), 'null/SX')
+  assert.equal(g('Some Express hybrid'), 'null/SX')
 })
 
 test('отделна дума: HO/CL вътре в друга дума не се броят', () => {
-  assert.equal(g('HORIZON 1'), 'Lin/CONV')
-  assert.equal(g('CLAUDIO'), 'Lin/CONV')
-  assert.equal(g('SUMIKO'), 'Lin/CONV')
+  assert.equal(g('HORIZON 1'), 'null/null')
+  assert.equal(g('CLAUDIO'), 'null/null')
+  assert.equal(g('SUMIKO'), 'null/null')
 })
 
 test('колоната technology е с предимство; липсващата част идва от правилата', () => {
   assert.equal(g('СИ ДИЕГО CLP', 'HO / CLP'), 'HO/CLP')
   assert.equal(g('Сулиано HTS', 'HO / SX'), 'HO/SX')
-  assert.equal(g('СИ Капричио AR HO', 'HO'), 'HO/CONV')
+  assert.equal(g('СИ Капричио AR HO', 'HO'), 'HO/null')
   assert.deepEqual(parseTechnology('Lin / CLP'), { oil: 'Lin', herb: 'CLP' })
   assert.deepEqual(parseTechnology('нещо'), { oil: null, herb: null })
+})
+
+const BR: Breeder[] = [
+  { breeder_id: 1, name: 'Limagrain', prefixes: ['LG'], aliases: ['LG', 'Limagrain'] },
+  { breeder_id: 2, name: 'Corteva / Pioneer', prefixes: ['P64', 'PT'], aliases: ['Pioneer', 'Corteva'] },
+  { breeder_id: 3, name: 'Syngenta', prefixes: ['СИ', 'SY'], aliases: ['Syngenta'] },
+  { breeder_id: 4, name: 'Bayer / Dekalb', prefixes: ['DKC'], aliases: ['Bayer', 'Dekalb'] },
+  { breeder_id: 5, name: 'Lidea', prefixes: ['LID', 'ES', 'ЕС'], aliases: ['Lidea', 'Euralis'] },
+]
+test('селекционер: стар текст → префикс → празно', () => {
+  assert.equal(guessBreeder('Pioneer', 'P 0900 FAO 580', BR), 2)   // текстът е с предимство
+  assert.equal(guessBreeder('Bayer', 'ДК Ексбъри', BR), 4)
+  assert.equal(guessBreeder(null, 'LG 50.479 SX', BR), 1)
+  assert.equal(guessBreeder(null, 'P64LE136', BR), 2)              // префикс с цифра накрая – и без интервал
+  assert.equal(guessBreeder(null, 'СИ Мичиган CLP', BR), 3)
+  assert.equal(guessBreeder('', 'DKC 5810 FAO 590', BR), 4)
+  assert.equal(guessBreeder(null, 'ЕС БЕЛФИС CLP', BR), 5)
+  assert.equal(guessBreeder(null, 'ES Novamis', BR), 5)
+  assert.equal(guessBreeder(null, 'LID 50.53', BR), 5)
+  assert.equal(guessBreeder(null, 'Сулиано HTS', BR), null)        // не гадаем
+  assert.equal(guessBreeder(null, 'LGA 1', BR), null)              // LG + буква не е LG
+  assert.equal(guessBreeder(null, 'ESTRELLA', BR), null)
+  assert.equal(guessBreeder('Непозната', 'Хибрид', BR), null)
 })
 
 test('други култури: без автоматично попълване', () => {
@@ -104,4 +124,41 @@ test('рекапитулация: подсуми Lin / HO по база от р�
   ])
   const ol = orderLines(tree)
   assert.deepEqual(ol.map((l) => [l.variety, l.oil, l.planned]), [['A', 'Lin', ['HO']], ['B', 'HO', ['HO']], ['C', 'HO', []]])
+})
+
+test('рекапитулация: „По селекционер“ – сума на редовете Сорт × База (за заявка, стойност)', () => {
+  const r = (base: string, variety: string, breeder: string | null, ov: number): RecapInput => ({
+    company: 'Ф', base, crop: SF, varietyId: variety, variety, unit: 'packs', area: 100, rate: 7000, rateUnit: 'сем./дка',
+    need: ov, withOverage: ov, breeder,
+  })
+  const tree = buildSeedRecap([
+    r('Б1', 'A', 'Limagrain', 1.2), r('Б1', 'A', 'Limagrain', 1.2),   // 2,4 → 3 торби
+    r('Б2', 'A', 'Limagrain', 0.3),                                    // 0,3 → 1 торба
+    r('Б1', 'P', 'Corteva / Pioneer', 2.0),                            // 2 торби, без цена
+    r('Б1', 'X', null, 1.0),
+  ], new Map([['A', { price: 100, unit: 'pack' as const }]]))
+  assert.deepEqual(breederTotals(tree).map((b) => [b.breeder, b.varieties, b.bzs, b.area, b.order.packs, b.value, b.priceMissing]), [
+    ['Corteva / Pioneer', 1, 1, 100, 2, null, true],
+    ['Limagrain', 1, 3, 300, 4, 400, false],
+    [null, 1, 1, 100, 1, null, true],
+  ])
+})
+
+test('рекапитулация по селекционер: сортът сумира закръглените Сорт × База; общото = по база', () => {
+  const r = (base: string, variety: string, breeder: string | null, ov: number): RecapInput => ({
+    company: 'Ф', base, crop: SF, varietyId: variety, variety, unit: 'packs', area: 100, rate: 7000, rateUnit: 'сем./дка',
+    need: ov, withOverage: ov, breeder,
+  })
+  const rows = [r('Б1', 'A', 'Limagrain', 1.2), r('Б1', 'A', 'Limagrain', 1.2), r('Б2', 'A', 'Limagrain', 0.3), r('Б1', 'P', 'Corteva / Pioneer', 2.0), r('Б2', 'X', null, 0.4)]
+  const prices = new Map([['A', { price: 100, unit: 'pack' as const }]])
+  const byBase = buildSeedRecap(rows, prices)
+  const byBr = buildSeedRecapByBreeder(rows, prices, false)
+  assert.deepEqual(byBr.children.map((b) => b.label), ['Corteva / Pioneer', 'Limagrain', '— без селекционер'])
+  const a = byBr.children[1].children[0].children[0]
+  assert.deepEqual([a.label, a.n, a.order.packs, a.value], ['A', 3, 4, 400])        // 3 (Б1: 2,4→3) + 1 (Б2: 0,3→1), не ceil(2,7)=3
+  assert.deepEqual(byBr.order, byBase.order)
+  assert.equal(byBr.value, byBase.value)
+  const withBase = buildSeedRecapByBreeder(rows, prices, true)
+  assert.deepEqual(withBase.children[1].children.map((b) => [b.label, b.order.packs]), [['Б1', 3], ['Б2', 1]])
+  assert.deepEqual(withBase.order, byBase.order)
 })
