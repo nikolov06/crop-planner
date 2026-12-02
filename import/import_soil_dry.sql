@@ -9,7 +9,7 @@ begin;
 select to_regclass('public.work_field_soil') is null as need_mig \gset
 \if :need_mig
 \echo '== Миграцията 20261203120000_soil_types не е приложена – зарежда се временно (ROLLBACK накрая).'
-\ir ../supabase/pending/20261203120000_soil_types.sql
+\ir ../supabase/migrations/20261203120000_soil_types.sql
 \endif
 
 \ir import_soil_load.sql
