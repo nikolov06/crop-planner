@@ -29,6 +29,8 @@ export type RecapInput = {
   oil?: string | null
   herb?: string | null
   planned?: string | null
+  /** селекционер на хибрида (от сорта) */
+  breeder?: string | null
 }
 export type Qty = { packs: number; t: number }
 export type RecapNode = {
@@ -59,6 +61,7 @@ export type RecapNode = {
   oil?: string | null
   herb?: string | null
   planned?: string[]
+  breeder?: string | null
   children: RecapNode[]
 }
 
@@ -93,7 +96,7 @@ function leaf(rows: RecapInput[], price: SeedPrice | undefined): RecapNode {
     order: perUnit(u, ord), unit: u, price,
     value: cost.value == null ? null : round2(cost.value),
     priceMissing: !noQty && (!price || cost.value == null), unitMismatch: cost.mismatch, missingQty, missingWhat: [...what], noQty,
-    oil: r0.oil ?? null, herb: r0.herb ?? null,
+    oil: r0.oil ?? null, herb: r0.herb ?? null, breeder: r0.breeder ?? null,
     planned: [...new Set(rows.map((r) => r.planned).filter((x): x is string => !!x))].sort(),
     children: [],
   }
@@ -169,7 +172,7 @@ export type OrderLine = {
   supplier: string | null; price: SeedPrice | undefined; value: number | null; mismatch: boolean
   /** БЗС без данни и какво липсва */
   missing: number; missingWhat: string[]
-  oil: string | null; herb: string | null; planned: string[]
+  oil: string | null; herb: string | null; planned: string[]; breeder: string | null
 }
 export function orderLines(tree: RecapNode): OrderLine[] {
   const out: OrderLine[] = []
@@ -178,7 +181,7 @@ export function orderLines(tree: RecapNode): OrderLine[] {
     const q = (x: Qty) => (v.noQty ? null : u === 'packs' ? x.packs : x.t)
     out.push({ base: ba.label, crop: cr.label, variety: v.label, unit: u, bzs: v.n, area: v.area, need: q(v.need), withOverage: q(v.withOverage), order: q(v.order),
       supplier: v.price?.supplier ?? null, price: v.price, value: v.value, mismatch: v.unitMismatch, missing: v.missingQty, missingWhat: v.missingWhat,
-      oil: v.oil ?? null, herb: v.herb ?? null, planned: v.planned ?? [] })
+      oil: v.oil ?? null, herb: v.herb ?? null, planned: v.planned ?? [], breeder: v.breeder ?? null })
   }
   return out.sort((a, b) => a.base.localeCompare(b.base, 'bg') || (a.supplier ?? '').localeCompare(b.supplier ?? '', 'bg') || a.variety.localeCompare(b.variety, 'bg'))
 }
@@ -211,4 +214,21 @@ export function cropTotals(lines: OrderLine[]): CropTotal[] {
     need: anyQty ? t.need : null, withOverage: anyQty ? t.withOverage : null, order: anyQty ? t.order : null,
     value: anyValue ? t.value : null,
   }))
+}
+
+/** По селекционер (за преговори): сума на редовете Сорт × База – дка, за заявка (торби и т), стойност. */
+export type BreederTotal = { breeder: string | null; varieties: number; bzs: number; area: number; order: Qty; value: number | null; priceMissing: boolean; missing: number }
+export function breederTotals(tree: RecapNode): BreederTotal[] {
+  const m = new Map<string, BreederTotal & { anyValue: boolean; vs: Set<string> }>()
+  for (const ba of tree.children) for (const cr of ba.children) for (const v of cr.children) {
+    const k = v.breeder ?? ''
+    const x = m.get(k) ?? { breeder: v.breeder ?? null, varieties: 0, bzs: 0, area: 0, order: zero(), value: 0, priceMissing: false, missing: 0, anyValue: false, vs: new Set<string>() }
+    x.vs.add(v.key); x.bzs += v.n; x.area += v.area; x.order = add(x.order, v.order); x.missing += v.missingQty
+    if (v.value != null) { x.value = round2((x.value ?? 0) + v.value); x.anyValue = true }
+    x.priceMissing ||= v.priceMissing
+    m.set(k, x)
+  }
+  return [...m.values()]
+    .sort((a, b) => (a.breeder == null ? 1 : 0) - (b.breeder == null ? 1 : 0) || (a.breeder ?? '').localeCompare(b.breeder ?? '', 'bg'))
+    .map(({ anyValue, vs, ...x }) => ({ ...x, varieties: vs.size, value: anyValue ? x.value : null }))
 }

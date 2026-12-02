@@ -1,5 +1,6 @@
 // Данни за „Планиране семена“ и рекапитулацията: БЗС, семена, култури, сортове, партиди и избраните оферти.
 import { supabase } from './supabase'
+import type { Breeder } from './seedtech'
 import { calcRow, round1, round2, seedCost, type Batch, type Calc, type Crop, type QtyUnit, type SeedPrice, type Variety } from './seedcalc'
 
 export type Planting = {
@@ -53,7 +54,7 @@ export async function loadSeasons(): Promise<Season[]> {
 export async function loadSeedData(seasonId: number) {
   const [crops, varieties, batches, repros] = await Promise.all([
     fetchAll<Crop>((f, t) => supabase.from('crop').select('*').not('seeding_method', 'is', null).range(f, t)),
-    fetchAll<Variety>((f, t) => supabase.from('variety').select('variety_id,crop_id,name,seeds_per_pack,default_rate,tkw_g,germination_pct,oil_type,herbicide_tech,is_active').order('name').order('variety_id').range(f, t)),
+    fetchAll<Variety>((f, t) => supabase.from('variety').select('variety_id,crop_id,name,seeds_per_pack,default_rate,tkw_g,germination_pct,oil_type,herbicide_tech,is_active,breeder_id').order('name').order('variety_id').range(f, t)),
     fetchAll<Batch>((f, t) => supabase.from('seed_batch').select('batch_id,variety_id,reproduction_id,tkw_g,germination_pct,seeds_per_pack').order('batch_id').range(f, t)),
     fetchAll<Repro>((f, t) => supabase.from('reproduction').select('reproduction_id,name').range(f, t)),
   ])
@@ -69,7 +70,14 @@ export async function loadSeedData(seasonId: number) {
   const pseeds = (await fetchAll<PSeed>((f, t) => supabase.from('planting_seed').select('*').order('planting_seed_id').range(f, t)))
     .filter((s) => ids.has(s.planting_id))
   const prices = await loadSeedPrices(seasonId)
-  return { crops, varieties, batches, repros, plantings, pseeds, ...prices }
+  const breeders = await loadBreeders()
+  return { crops, varieties, batches, repros, plantings, pseeds, breeders, ...prices }
+}
+
+/** Селекционерите (номенклатура). Празно, ако таблицата я няма. */
+export async function loadBreeders(): Promise<Breeder[]> {
+  const r = await supabase.from('seed_breeder').select('breeder_id,name,short_name,prefixes,aliases,is_active').order('name')
+  return r.error ? [] : ((r.data ?? []) as Breeder[])
 }
 
 /** Планирана технология на БЗС (само попълнените). */
