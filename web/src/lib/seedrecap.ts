@@ -34,7 +34,7 @@ export type RecapInput = {
 }
 export type Qty = { packs: number; t: number }
 export type RecapNode = {
-  level: 'base' | 'crop' | 'variety' | 'total'
+  level: 'base' | 'breeder' | 'crop' | 'variety' | 'total'
   key: string
   label: string
   n: number
@@ -231,4 +231,55 @@ export function breederTotals(tree: RecapNode): BreederTotal[] {
   return [...m.values()]
     .sort((a, b) => (a.breeder == null ? 1 : 0) - (b.breeder == null ? 1 : 0) || (a.breeder ?? '').localeCompare(b.breeder ?? '', 'bg'))
     .map(({ anyValue, vs, ...x }) => ({ ...x, varieties: vs.size, value: anyValue ? x.value : null }))
+}
+
+/** Групиране на рекапитулацията на екрана. Заявката винаги се закръгля за Сорт × База. */
+export type RecapGroup = 'base' | 'breeder' | 'breeder_base'
+export const RECAP_GROUPS: { value: RecapGroup; label: string }[] = [
+  { value: 'base', label: 'База' },
+  { value: 'breeder', label: 'Селекционер' },
+  { value: 'breeder_base', label: 'Селекционер → База' },
+]
+const NO_BREEDER = '— без селекционер'
+const byLabelNoneLast = (a: RecapNode, b: RecapNode) => (a.label === NO_BREEDER ? 1 : 0) - (b.label === NO_BREEDER ? 1 : 0) || a.label.localeCompare(b.label, 'bg')
+
+/** Един сорт през няколко бази: сума на редовете Сорт × База (всеки е закръглен поотделно), без да се закръгля пак. */
+function mergeVariety(key: string, leaves: RecapNode[]): RecapNode {
+  const v0 = leaves[0]
+  const n = sumNodes('variety', key, v0.label, leaves)
+  let wSum = 0, wArea = 0
+  for (const l of leaves) if (l.avgRate != null) { wSum += l.avgRate * l.area; wArea += l.area }
+  return {
+    ...n, children: [], unit: v0.unit, price: v0.price, rateUnit: v0.rateUnit, avgRate: wArea > 0 ? wSum / wArea : null,
+    oil: v0.oil ?? null, herb: v0.herb ?? null, breeder: v0.breeder ?? null,
+    planned: [...new Set(leaves.flatMap((l) => l.planned ?? []))].sort(),
+  }
+}
+
+/** Селекционер → Култура → Сорт (сортът сумира базите) или Селекционер → База → Култура → Сорт. */
+export function buildSeedRecapByBreeder(rows: RecapInput[], prices: Map<string, SeedPrice>, withBase: boolean): RecapNode {
+  const group = <T,>(xs: T[], f: (x: T) => string) => {
+    const m = new Map<string, T[]>()
+    for (const x of xs) { const k = f(x); m.set(k, [...(m.get(k) ?? []), x]) }
+    return m
+  }
+  const crops = (prefix: string, rs: RecapInput[], perBase: boolean): RecapNode[] => {
+    const out: RecapNode[] = []
+    for (const [cr, crRows] of group(rs, (r) => r.crop)) {
+      const vars = [...group(crRows, (r) => r.varietyId).values()].map((vr) => {
+        const leaves = [...group(vr, (r) => r.base).values()].map((b) => leaf(b, prices.get(b[0].varietyId)))
+        return perBase ? leaves[0] : mergeVariety(vr[0].varietyId, leaves)
+      }).sort(byLabel)
+      out.push(sumNodes('crop', `${prefix}|${cr}`, cr, vars))
+    }
+    return out.sort(byLabel)
+  }
+  const top: RecapNode[] = []
+  for (const [br, brRows] of group(rows, (r) => r.breeder ?? NO_BREEDER)) {
+    const kids = withBase
+      ? [...group(brRows, (r) => r.base).entries()].map(([ba, baRows]) => sumNodes('base', `${br}|${ba}`, ba, crops(`${br}|${ba}`, baRows, true))).sort(byLabel)
+      : crops(br, brRows, false)
+    top.push(sumNodes('breeder', br, br, kids))
+  }
+  return sumNodes('total', 'total', 'ОБЩО', top.sort(byLabelNoneLast))
 }

@@ -3,7 +3,10 @@ import { cropLabel } from '../lib/format'
 import { MultiFilter, anyToken } from '../lib/multifilter'
 import { type Crop, type SeedPrice } from '../lib/seedcalc'
 import { loadSeasons, loadSeedData, rateForAvg, rateUnitOf, seedLine, type Planting, type Season, type SeedLine } from '../lib/seeddata'
-import { breederTotals, buildSeedRecap, cropTotals, oilSubtotals, orderLines, type Qty, type RecapInput, type RecapNode } from '../lib/seedrecap'
+import { RECAP_GROUPS, breederTotals, buildSeedRecap, buildSeedRecapByBreeder, cropTotals, oilSubtotals, orderLines, type Qty, type RecapGroup, type RecapInput, type RecapNode } from '../lib/seedrecap'
+
+const GROUP_KEY = 'crop-planner.seedrecap.group.v1'
+const loadGroup = (): RecapGroup => { try { const v = localStorage.getItem(GROUP_KEY); return RECAP_GROUPS.some((g) => g.value === v) ? (v as RecapGroup) : 'base' } catch { return 'base' } }
 import { OIL_TYPES, herbLabel, planMatch } from '../lib/seedtech'
 import { bold, downloadXlsxBook, red, type Cell } from '../lib/xlsx'
 
@@ -49,6 +52,8 @@ export default function SeedRecap() {
   const [oilF, setOilF] = useState('') // по типа масло на ХИБРИДА (какво реално ще се засее)
   const [breederF, setBreederF] = useState('')
   const [closed, setClosed] = useState<Set<string>>(new Set())
+  const [grp, setGrp] = useState<RecapGroup>(loadGroup)
+  useEffect(() => { try { localStorage.setItem(GROUP_KEY, grp) } catch { /* без localStorage */ } }, [grp])
 
   useEffect(() => {
     loadSeasons().then((s) => {
@@ -102,6 +107,8 @@ export default function SeedRecap() {
   })), [filtered])
   const tree = useMemo(() => buildSeedRecap(inputs, prices), [inputs, prices])
   const byBreeder = useMemo(() => breederTotals(tree), [tree])
+  // на екрана: по база (заявката) или по селекционер; Excel „Заявка“ и сумите са винаги от дървото по база
+  const shownTree = useMemo(() => (grp === 'base' ? tree : buildSeedRecapByBreeder(inputs, prices, grp === 'breeder_base')), [grp, tree, inputs, prices])
 
   // по фирма – само за информация (заявката е по база, затова тук няма „За заявка“).
   // Стойност = „С преразход“ на БЗС × цената на избраната оферта (без закръгляне до торба).
@@ -199,6 +206,18 @@ export default function SeedRecap() {
       </tr>
     ))
   }
+  // възел на дървото: група (база / селекционер / култура) или сорт
+  const renderNode = (n: RecapNode, depth: number): React.ReactNode => {
+    if (n.level === 'variety') return renderVariety(n)
+    const open = !closed.has(n.level + n.key)
+    return (
+      <Fragment key={n.level + n.key}>
+        {groupRow(n, depth === 0 ? 'lvl-base' : 'lvl-crop', 8 + depth * 14)}
+        {open && n.children.map((c) => renderNode(c, depth + 1))}
+        {open && n.level === 'crop' && oilRows(n)}
+      </Fragment>
+    )
+  }
   const groupRow = (n: RecapNode, cls: string, indent: number, extra?: React.ReactNode) => (
     <tr key={n.level + n.key} className={cls} onClick={() => toggle(n.level + n.key)} style={{ cursor: 'pointer' }}>
       <td style={{ paddingLeft: indent }}>{closed.has(n.level + n.key) ? '▸' : '▾'} {n.level === 'crop' ? cropLabel(n.label) : n.label}{extra}{n.missingQty > 0 && <Missing n={n.missingQty} total={n.n} what={n.missingWhat} />}</td>
@@ -243,7 +262,12 @@ export default function SeedRecap() {
         <label className="field">Тип масло (хибрид)
           <MultiFilter value={oilF} onChange={setOilF} ariaLabel="Тип масло на хибрида" specials={[{ value: EMPTY, label: '— празно —' }]} options={OIL_TYPES.map((o) => ({ value: o, label: o }))} />
         </label>
-        <button className="btn outline" onClick={() => setClosed(new Set(tree.children.map((b) => 'base' + b.key)))}>Свий базите</button>
+        <label className="field">Групирай по
+          <select className="input" value={grp} onChange={(e) => { setGrp(e.target.value as RecapGroup); setClosed(new Set()) }}>
+            {RECAP_GROUPS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+          </select>
+        </label>
+        <button className="btn outline" onClick={() => setClosed(new Set(shownTree.children.map((b) => b.level + b.key)))}>{grp === 'base' ? 'Свий базите' : 'Свий селекционерите'}</button>
         <button className="btn outline" onClick={() => setClosed(new Set())}>Разгъни всичко</button>
         <button className="btn" onClick={exportXlsx} disabled={loading || tree.children.length === 0}>Excel – заявка</button>
       </div>
@@ -252,25 +276,14 @@ export default function SeedRecap() {
         <table className="grid">
           <thead>
             <tr>
-              <th>База / Култура / Сорт</th><th className="num">БЗС</th><th className="num">дка</th><th className="num" title="Претеглена по площ">Ср. норма</th>
+              <th>{grp === 'base' ? 'База / Култура / Сорт' : grp === 'breeder' ? 'Селекционер / Култура / Сорт' : 'Селекционер / База / Култура / Сорт'}</th><th className="num">БЗС</th><th className="num">дка</th><th className="num" title="Претеглена по площ">Ср. норма</th>
               <th className="num" title="Сума на БЗС без преразход">Нужда</th><th className="num" title="Сума на БЗС с преразход (торби с 1 знак, т с 2 знака)">С преразход</th>
               <th className="num" title="Торби: нагоре до цяла торба за Сорт × База; т: без закръгляне нагоре">За заявка</th>
               <th>Доставчик</th><th className="num">Цена</th><th className="num" title="За заявка × цена">Стойност EUR</th><th className="num">EUR/дка</th>
             </tr>
           </thead>
           <tbody>
-            {tree.children.map((b) => (
-              <Fragment key={b.key}>
-                {groupRow(b, 'lvl-base', 8)}
-                {!closed.has('base' + b.key) && b.children.map((c) => (
-                  <Fragment key={c.key}>
-                    {groupRow(c, 'lvl-crop', 22)}
-                    {!closed.has('crop' + c.key) && c.children.map(renderVariety)}
-                    {!closed.has('crop' + c.key) && oilRows(c)}
-                  </Fragment>
-                ))}
-              </Fragment>
-            ))}
+            {shownTree.children.map((b) => renderNode(b, 0))}
             {!loading && tree.children.length === 0 && <tr><td colSpan={11} className="empty">Няма назначени семена по тези филтри.</td></tr>}
             {tree.children.length > 0 && (
               <tr className="lvl-total">

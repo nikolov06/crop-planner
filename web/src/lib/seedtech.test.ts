@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { guessBreeder, guessVarietyTech, parseOilType, parseTechnology, planMatch, planMatchAll, sortForPlan, type Breeder } from './seedtech.ts'
-import { breederTotals, buildSeedRecap, oilSubtotals, orderLines, type RecapInput } from './seedrecap.ts'
+import { breederTotals, buildSeedRecap, buildSeedRecapByBreeder, oilSubtotals, orderLines, type RecapInput } from './seedrecap.ts'
 
 const SF = 'СЛЪНЧОГЛЕД'
 const g = (name: string, technology?: string | null) => {
@@ -142,4 +142,23 @@ test('рекапитулация: „По селекционер“ – сума
     ['Limagrain', 1, 3, 300, 4, 400, false],
     [null, 1, 1, 100, 1, null, true],
   ])
+})
+
+test('рекапитулация по селекционер: сортът сумира закръглените Сорт × База; общото = по база', () => {
+  const r = (base: string, variety: string, breeder: string | null, ov: number): RecapInput => ({
+    company: 'Ф', base, crop: SF, varietyId: variety, variety, unit: 'packs', area: 100, rate: 7000, rateUnit: 'сем./дка',
+    need: ov, withOverage: ov, breeder,
+  })
+  const rows = [r('Б1', 'A', 'Limagrain', 1.2), r('Б1', 'A', 'Limagrain', 1.2), r('Б2', 'A', 'Limagrain', 0.3), r('Б1', 'P', 'Corteva / Pioneer', 2.0), r('Б2', 'X', null, 0.4)]
+  const prices = new Map([['A', { price: 100, unit: 'pack' as const }]])
+  const byBase = buildSeedRecap(rows, prices)
+  const byBr = buildSeedRecapByBreeder(rows, prices, false)
+  assert.deepEqual(byBr.children.map((b) => b.label), ['Corteva / Pioneer', 'Limagrain', '— без селекционер'])
+  const a = byBr.children[1].children[0].children[0]
+  assert.deepEqual([a.label, a.n, a.order.packs, a.value], ['A', 3, 4, 400])        // 3 (Б1: 2,4→3) + 1 (Б2: 0,3→1), не ceil(2,7)=3
+  assert.deepEqual(byBr.order, byBase.order)
+  assert.equal(byBr.value, byBase.value)
+  const withBase = buildSeedRecapByBreeder(rows, prices, true)
+  assert.deepEqual(withBase.children[1].children.map((b) => [b.label, b.order.packs]), [['Б1', 3], ['Б2', 1]])
+  assert.deepEqual(withBase.order, byBase.order)
 })
