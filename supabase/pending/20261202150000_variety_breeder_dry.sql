@@ -1,4 +1,4 @@
--- СУХА ПРОБА (ROLLBACK) на 20261202150000_variety_breeder.sql
+-- СУХА ПРОБА (ROLLBACK) на migrations/20261202150000_variety_breeder.sql
 -- Пуска се от корена на проекта:
 --   psql -P pager=off -v ON_ERROR_STOP=1 "$(cat supabase/.temp/pooler-url)" -f supabase/pending/20261202150000_variety_breeder_dry.sql
 \set ON_ERROR_STOP on
@@ -8,7 +8,7 @@ begin;
 -- стойностите преди миграцията (за отчета какво се променя)
 create temp table _before on commit drop as select variety_id, oil_type, herbicide_tech from public.variety;
 
-\ir 20261202150000_variety_breeder.sql
+\ir ../migrations/20261202150000_variety_breeder.sql
 
 \echo ''
 \echo '== 1. СЛЪНЧОГЛЕД: сорт → тип масло → херб. технология → селекционер (след миграцията)'
