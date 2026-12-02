@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { moveKey, orderCols } from './colorder'
 
-// Показване/скриване на колони с запомняне на избора (в браузъра на потребителя, до следваща промяна).
+// Показване/скриване и подреждане на колони с запомняне на избора (в браузъра на потребителя, до следваща промяна).
 const KEY = (k: string) => `cp.cols.${k}`
+const ORDER_KEY = (k: string) => `cp.colorder.${k}`
 
 export function useHiddenCols(screen: string) {
   const [hidden, setHidden] = useState<Set<string>>(() => {
@@ -13,14 +15,29 @@ export function useHiddenCols(screen: string) {
   const save = (s: Set<string>) => { try { localStorage.setItem(KEY(screen), JSON.stringify(Array.from(s))) } catch { /* без запомняне */ } }
   const toggle = (k: string) => setHidden((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); save(n); return n })
   const showAll = () => { const n = new Set<string>(); save(n); setHidden(n) }
-  return { hidden, vis: (k: string) => !hidden.has(k), toggle, showAll }
+  const [order, setOrder] = useState<string[]>(() => {
+    try { const raw = localStorage.getItem(ORDER_KEY(screen)); return raw ? (JSON.parse(raw) as string[]) : [] } catch { return [] }
+  })
+  const saveOrder = (o: string[]) => { setOrder(o); try { if (o.length) localStorage.setItem(ORDER_KEY(screen), JSON.stringify(o)); else localStorage.removeItem(ORDER_KEY(screen)) } catch { /* без запомняне */ } }
+  return {
+    hidden, vis: (k: string) => !hidden.has(k), toggle, showAll,
+    order, ordered: <T extends { key: string }>(items: T[]) => orderCols(items, order),
+    setOrder: saveOrder, resetOrder: () => saveOrder([]),
+  }
 }
 
 type Item = { key: string; label: string }
 
 // Зъбчата в заглавието на таблицата; отваря списък с отметки за колоните.
-export function ColumnPicker({ items, hidden, onToggle, onShowAll }: { items: Item[]; hidden: Set<string>; onToggle: (k: string) => void; onShowAll: () => void }) {
+export function ColumnPicker({ items, hidden, onToggle, onShowAll, onReorder, onResetOrder }: {
+  items: Item[]; hidden: Set<string>; onToggle: (k: string) => void; onShowAll: () => void
+  /** подреждане (по избор): новият ред на ключовете от items */
+  onReorder?: (keys: string[]) => void; onResetOrder?: () => void
+}) {
   const [open, setOpen] = useState(false)
+  const [drag, setDrag] = useState<string | null>(null)
+  const keys = items.map((i) => i.key)
+  const move = (k: string, to: number) => onReorder?.(moveKey(keys, k, to))
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 })
   const btn = useRef<HTMLButtonElement>(null)
   const pop = useRef<HTMLDivElement>(null)
@@ -60,12 +77,26 @@ export function ColumnPicker({ items, hidden, onToggle, onShowAll }: { items: It
         <div ref={pop} className="col-pop" style={{ top: pos.top, left: pos.left }} role="dialog" aria-label="Колони" onClick={(e) => e.stopPropagation()}>
           <div className="col-pop-head"><strong>Колони</strong><button type="button" className="col-pop-link" onClick={onShowAll} disabled={hiddenCount === 0}>Покажи всички</button></div>
           <div className="col-pop-list">
-            {items.map((i) => (
-              <label key={i.key}>
-                <input type="checkbox" checked={!hidden.has(i.key)} onChange={() => onToggle(i.key)} /> {i.label}
-              </label>
+            {items.map((i, idx) => (
+              <div key={i.key} className={`col-pop-row${drag === i.key ? ' dragging' : ''}`} draggable={!!onReorder}
+                onDragStart={(e) => { setDrag(i.key); e.dataTransfer.effectAllowed = 'move' }}
+                onDragOver={(e) => { if (drag) e.preventDefault() }}
+                onDrop={(e) => { e.preventDefault(); if (drag) move(drag, idx); setDrag(null) }}
+                onDragEnd={() => setDrag(null)}>
+                {onReorder && <span className="col-pop-grip" aria-hidden="true" title="Влачи, за да смениш мястото">⋮⋮</span>}
+                <label>
+                  <input type="checkbox" checked={!hidden.has(i.key)} onChange={() => onToggle(i.key)} /> {i.label}
+                </label>
+                {onReorder && (
+                  <span className="col-pop-move">
+                    <button type="button" aria-label={`${i.label} – нагоре`} title="Нагоре (наляво в таблицата)" disabled={idx === 0} onClick={() => move(i.key, idx - 1)}>↑</button>
+                    <button type="button" aria-label={`${i.label} – надолу`} title="Надолу (надясно в таблицата)" disabled={idx === items.length - 1} onClick={() => move(i.key, idx + 1)}>↓</button>
+                  </span>
+                )}
+              </div>
             ))}
           </div>
+          {onResetOrder && <div className="col-pop-head"><span className="muted" style={{ fontSize: 12 }}>Ред: влачи или ↑ ↓</span><button type="button" className="col-pop-link" onClick={onResetOrder}>Нулирай реда</button></div>}
           <div className="col-pop-foot">Изборът се запомня в този браузър.</div>
         </div>
       )}
