@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { downloadXlsx, type Cell } from '../lib/xlsx'
 import { herbLabel } from '../lib/seedtech'
+import { mixText } from '../lib/soil'
 
 type Col = { key: string; label: string; num?: boolean; bool?: boolean }
 type Opt = { value: string; label: string }
@@ -85,6 +86,26 @@ const NOMS: Nom[] = [
       { key: 'aliases', label: 'Псевдоними (разделени със запетая)', type: 'array', hint: 'Стойности от стария текст „Селекционер“ на сорта, напр. Pioneer.' },
       BOOL_ACTIVE()],
     nameOf: (r) => String(r.name) },
+  { id: 'soil_type', label: 'Типове почви', table: 'soil_type', pk: 'soil_type_id', order: 'soil_code',
+    cols: [{ key: 'soil_code', label: 'Код', num: true }, { key: 'name_bg', label: 'Тип почва' }, { key: 'name_en', label: 'Англ.' }, { key: 'fao_code', label: 'FAO код' },
+      { key: 'soil_texture_class(name_bg)', label: 'Механичен състав' }, { key: 'soil_depth_class(name_bg)', label: 'Дълбочина' }, { key: 'thickness_raw', label: 'Мощност (оригинал)' }, { key: 'is_active', label: 'Активен', bool: true }],
+    select: '*, soil_texture_class(name_bg), soil_depth_class(name_bg)',
+    fields: [{ key: 'soil_code', label: 'Код почва', type: 'num', required: true, lockOnEdit: true }, { key: 'name_bg', label: 'Тип почва', type: 'text', required: true },
+      { key: 'name_en', label: 'Наименование (EN)', type: 'text' }, { key: 'fao_code', label: 'FAO код', type: 'text' },
+      { key: 'texture_class_id', label: 'Механичен състав', type: 'fk', required: true, fk: { table: 'soil_texture_class', id: 'texture_class_id', select: 'texture_class_id,name_bg,sort_order', order: 'sort_order', label: (r) => String(r.name_bg) } },
+      { key: 'depth_class_id', label: 'Дълбочина на профила', type: 'fk', required: true, fk: { table: 'soil_depth_class', id: 'depth_class_id', select: 'depth_class_id,name_bg,sort_order', order: 'sort_order', label: (r) => String(r.name_bg) } },
+      { key: 'thickness_raw', label: 'Мощност (оригинал)', type: 'text', hint: 'Както е в картата: >50, 50-30, < 30.' }, BOOL_ACTIVE()],
+    nameOf: (r) => `${r.soil_code} · ${r.name_bg}` },
+  { id: 'soil_texture', label: 'Механичен състав', table: 'soil_texture_class', pk: 'texture_class_id', order: 'sort_order',
+    cols: [{ key: 'name_bg', label: 'Механичен състав' }, { key: 'code', label: 'TEXTURE (картата)' }, { key: 'sort_order', label: 'Ред', num: true }, { key: 'is_active', label: 'Активен', bool: true }],
+    fields: [{ key: 'name_bg', label: 'Механичен състав', type: 'text', required: true }, { key: 'code', label: 'TEXTURE в картата', type: 'text', required: true },
+      { key: 'sort_order', label: 'Ред (от лек към тежък)', type: 'num', def: '0' }, BOOL_ACTIVE()],
+    nameOf: (r) => String(r.name_bg) },
+  { id: 'soil_depth', label: 'Дълбочина на почвения профил', table: 'soil_depth_class', pk: 'depth_class_id', order: 'sort_order',
+    cols: [{ key: 'name_bg', label: 'Дълбочина' }, { key: 'code', label: 'Мощност (картата)' }, { key: 'sort_order', label: 'Ред', num: true }, { key: 'is_active', label: 'Активен', bool: true }],
+    fields: [{ key: 'name_bg', label: 'Дълбочина', type: 'text', required: true }, { key: 'code', label: 'Мощност в картата', type: 'text', required: true },
+      { key: 'sort_order', label: 'Ред', type: 'num', def: '0' }, BOOL_ACTIVE()],
+    nameOf: (r) => String(r.name_bg) },
   { id: 'reproduction', label: 'Размножения', table: 'reproduction', pk: 'reproduction_id', order: 'sort_order',
     cols: [{ key: 'name', label: 'Размножение' }, { key: 'sort_order', label: 'Ред', num: true }],
     fields: [{ key: 'name', label: 'Размножение', type: 'text', required: true }, { key: 'sort_order', label: 'Ред', type: 'num', def: '0' }],
@@ -126,7 +147,10 @@ const NOMS: Nom[] = [
       BOOL_ACTIVE('Активна')],
     nameOf: (r) => String(r.name) },
   { id: 'work_field', label: 'Обработваеми полета', table: 'work_field', pk: 'work_field_id', order: 'name', orgScoped: true,
-    cols: [{ key: 'name', label: 'Име (латиница)' }, { key: 'name_bg', label: 'Име (кирилица)' }],
+    cols: [{ key: 'name', label: 'Име (латиница)' }, { key: 'name_bg', label: 'Име (кирилица)' },
+      { key: 'soil_dom', label: 'Тип почва' }, { key: 'soil_tex', label: 'Механичен състав' }, { key: 'soil_dep', label: 'Дълбочина' },
+      { key: 'soil_is_mixed', label: 'Смесено', bool: true }, { key: 'soil_mix', label: 'Почви по картата (дял)' }],
+    select: 'work_field_id,organization_id,name,name_bg,soil_is_mixed,dom:soil_type!work_field_dom_soil_type_fk(name_bg),tex:soil_texture_class(name_bg),dep:soil_depth_class(name_bg),soils:work_field_soil(share_pct,st:soil_type(name_bg))',
     fields: [{ key: 'name', label: 'Име (латиница)', type: 'text', required: true }, { key: 'name_bg', label: 'Име (кирилица)', type: 'text' }],
     nameOf: (r) => String(r.name) },
   { id: 'fert_stage', label: 'Етапи на торене', table: 'fertilization_stage', pk: 'stage_id', order: 'sort_order',
@@ -242,7 +266,15 @@ const NOMS: Nom[] = [
     nameOf: (r) => `${r.rule_set} · ${r.check_type} ${r.n}` },
 ]
 
+type Named = { name_bg?: string } | null
 function getVal(row: Record<string, unknown>, key: string): unknown {
+  if (key === 'soil_dom') return (row.dom as Named)?.name_bg ?? null
+  if (key === 'soil_tex') return (row.tex as Named)?.name_bg ?? null
+  if (key === 'soil_dep') return (row.dep as Named)?.name_bg ?? null
+  if (key === 'soil_mix') {
+    const xs = (row.soils as { share_pct: number; st: Named }[] | null) ?? []
+    return mixText(xs.map((x) => ({ soil_type_id: 0, name: x.st?.name_bg ?? '?', share_pct: Number(x.share_pct) }))) || null
+  }
   if (key === 'herb_label') return herbLabel(row.herbicide_tech as string | null)
   if (key === 'seeds_eff') {
     const own = row.seeds_per_pack as number | null

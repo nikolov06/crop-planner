@@ -2,10 +2,12 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { fmtArea, fmtDka, fmtInt, fmtRate, cropColor, cropLabel } from '../lib/format'
 import { downloadXlsx, type Cell } from '../lib/xlsx'
+import { mixText } from '../lib/soil'
 import { ColumnPicker, useHiddenCols } from '../lib/columns'
 import { MultiFilter, anyToken } from '../lib/multifilter'
 import { BulkModal, FieldAddModal, FieldDeleteModal, FieldEditModal } from './RotationEdit'
 import { LegalBulkModal, LegalImportModal, LegalInput, WOBUF_CELL_STYLE, WoBufferCell, useLegalEdit, type LegalPatch } from './RotationLegal'
+import { SoilCell, useSoil } from './RotationSoil'
 import { INLINE_COLS, InlineArea, InlineCrop, InlineName, InlineTillage, useInlineEdit, type InlineKey, type RowPatch } from './RotationInline'
 
 type SeedRow = { variety: string | null; reproduction: string | null; area_da: number | null; rate: number | null; rate_basis: string | null; origin: string | null; kg_da?: number | null }
@@ -40,9 +42,10 @@ type Row = {
   legal_area_dka: number | null
   buffer_strip_dka: number | null
   area_wo_buffer_dka: number | null
+  work_field_id?: string | null
 }
 
-type ColKey = 'field_name' | 'company' | 'base' | 'settlement' | 'area' | 'legal' | 'buffer' | 'wobuf' | 'crop' | 'p1' | 'p2' | 'p3' | 'p4' | 'potential' | 'tillage' | 'variety' | 'repro' | 'rate' | 'rate2'
+type ColKey = 'field_name' | 'company' | 'base' | 'settlement' | 'soil' | 'soiltex' | 'soildep' | 'area' | 'legal' | 'buffer' | 'wobuf' | 'crop' | 'p1' | 'p2' | 'p3' | 'p4' | 'potential' | 'tillage' | 'variety' | 'repro' | 'rate' | 'rate2'
 type Kind = 'text' | 'select' | 'num' // num: без филтър, само сортиране
 type Col = { key: ColKey; kind: Kind }
 
@@ -52,6 +55,7 @@ const POT_RANK: Record<string, number> = { 'лоша': 1, 'средна': 2, 'д
 
 const COLS: Col[] = [
   { key: 'field_name', kind: 'text' }, { key: 'company', kind: 'select' }, { key: 'base', kind: 'select' }, { key: 'settlement', kind: 'select' },
+  { key: 'soil', kind: 'select' }, { key: 'soiltex', kind: 'select' }, { key: 'soildep', kind: 'select' },
   { key: 'area', kind: 'num' },
   { key: 'legal', kind: 'num' }, { key: 'buffer', kind: 'num' }, { key: 'wobuf', kind: 'num' },
   { key: 'crop', kind: 'select' },
@@ -120,11 +124,15 @@ export default function Rotation() {
   const [unlocked, setUnlocked] = useState<Set<InlineKey>>(new Set())
   const [lockOpen, setLockOpen] = useState(false)
   const patchRow = (id: string, p: RowPatch) => setRows((rs) => rs.map((x) => (x.field_id === id ? { ...x, ...p } as Row : x)))
-  const ieOn = Array.from(unlocked).some((k) => k !== 'legal')
+  const ieOn = Array.from(unlocked).some((k) => k !== 'legal' && k !== 'soil')
   const ie = useInlineEdit(ieOn, patchRow, (m, isErr) => { setFlash(m); setFlashErr(isErr) })
   const unl = (k: InlineKey) => unlocked.has(k) && ie.ready
   const le = useLegalEdit((id: string, p: LegalPatch) => setRows((rs) => rs.map((x) => (x.field_id === id ? { ...x, ...p } : x))))
   const legalOn = unlocked.has('legal')
+  // почва: на ниво обработваемо поле (всяко БЗС показва стойностите на своето поле)
+  const sa = useSoil(rows, (m, isErr) => { setFlash(m); setFlashErr(isErr) })
+  const soilOn = unlocked.has('soil')
+  const tv = (r: Row, k: ColKey) => (k === 'soil' ? sa.textOf(r, 'type') : k === 'soiltex' ? sa.textOf(r, 'tex') : k === 'soildep' ? sa.textOf(r, 'dep') : textVal(r, k))
   const [legalModal, setLegalModal] = useState<null | 'bulk' | 'import'>(null)
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
   const done = (m: string) => { setModal(null); setBulkOpen(false); setLegalModal(null); setPicked(new Set()); setFlashErr(false); setFlash(m); setLoading(true); setReloadKey((k) => k + 1) }
@@ -203,14 +211,15 @@ export default function Rotation() {
         : rows
       for (const r of src) {
         if (c.key === 'variety' || c.key === 'repro') seedVals(r, c.key).forEach((v) => set.add(v))
-        else { const v = textVal(r, c.key); if (v) set.add(v) }
+        else { const v = tv(r, c.key); if (v) set.add(v) }
       }
       const arr = Array.from(set)
       arr.sort((a, b) => c.key === 'potential' ? (POT_RANK[a] ?? 9) - (POT_RANK[b] ?? 9) : a.localeCompare(b, 'bg'))
       o[c.key] = arr
     }
     return o
-  }, [rows, sel.base])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, sel.base, sa.version])
 
   const activeCount = Object.values(sel).filter(Boolean).length + (q ? 1 : 0)
   const clearAll = () => { setQ(''); setSel({}) }
@@ -225,13 +234,13 @@ export default function Rotation() {
       for (const c of COLS) {
         if (c.kind === 'num') continue
         const f = sel[c.key]; if (!f) continue
-        if (c.kind === 'text') { if (!textVal(r, c.key).toLowerCase().includes(f.toLowerCase())) return false; continue }
+        if (c.kind === 'text') { if (!tv(r, c.key).toLowerCase().includes(f.toLowerCase())) return false; continue }
         if (c.key === 'variety' || c.key === 'repro') {
           const vs = seedVals(r, c.key)
           if (!anyToken(f, (t) => (t === EMPTY ? vs.length === 0 : vs.includes(t)))) return false
           continue
         }
-        const v = textVal(r, c.key)
+        const v = tv(r, c.key)
         if (!anyToken(f, (t) => (t === EMPTY ? v === '' : v === t))) return false
       }
       return true
@@ -240,12 +249,13 @@ export default function Rotation() {
     const col = COLS.find((c) => c.key === key)!
     list.sort((a, b) => {
       if (col.kind === 'num') return ((numVal(a, key as NumKey) ?? -1) - (numVal(b, key as NumKey) ?? -1)) * dir
-      const f = (r: Row) => key === 'variety' || key === 'repro' ? (seedVals(r, key)[0] ?? '') : textVal(r, key)
+      const f = (r: Row) => key === 'variety' || key === 'repro' ? (seedVals(r, key)[0] ?? '') : tv(r, key)
       if (key === 'potential') return ((POT_RANK[f(a)] ?? 0) - (POT_RANK[f(b)] ?? 0)) * dir
       return f(a).localeCompare(f(b), 'bg') * dir
     })
     return list
-  }, [rows, q, sel, sort])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, q, sel, sort, sa.version])
 
   const total = useMemo(() => view.reduce((s, r) => s + (r.area_da ?? 0), 0), [view])
   const legalTotal = useMemo(() => view.reduce((s, r) => ({ l: s.l + (r.legal_area_dka ?? 0), b: s.b + (r.fcy_id ? r.buffer_strip_dka ?? 0 : 0), w: s.w + (r.area_wo_buffer_dka ?? 0) }), { l: 0, b: 0, w: 0 }), [view])
@@ -256,6 +266,7 @@ export default function Rotation() {
   const prevLabels = [1, 2, 3, 4].map((i) => rows.find((r) => r[`season_prev${i}` as keyof Row])?.[`season_prev${i}` as keyof Row] as string | undefined)
   const label: Record<ColKey, string> = {
     field_name: 'Наименование', company: 'Фирма', base: 'Стопанска база', settlement: 'Землище', area: 'Площ, дка',
+    soil: 'Тип почва', soiltex: 'Механичен състав', soildep: 'Дълбочина на профила',
     legal: 'Площ правно осн., дка', buffer: 'Буферна ивица, дка', wobuf: 'Без буферна ивица, дка', crop: `Култура ${seasonLabel ?? ''}`,
     p1: prevLabels[0] ?? '−1', p2: prevLabels[1] ?? '−2', p3: prevLabels[2] ?? '−3', p4: prevLabels[3] ?? '−4',
     potential: 'Потенциал', tillage: 'Почвообработка', variety: 'Сорт / хибрид', repro: 'Размножение', rate: 'Сеитбена норма', rate2: 'кг/дка · сем./ха',
@@ -264,12 +275,16 @@ export default function Rotation() {
 
   // Excel: показаните (филтрирани) редове, всички колони, числата като числа
   function exportXlsx() {
-    const head = ['Наименование', 'Код', 'ИСАК №', 'Фирма', 'Стопанска база', 'Землище', 'Обработваемо поле', label.area,
+    const head = ['Наименование', 'Код', 'ИСАК №', 'Фирма', 'Стопанска база', 'Землище', 'Обработваемо поле', 'Тип почва', 'Механичен състав', 'Дълбочина на профила', 'Почви по картата (смесено)', 'Почва – ръчно коригирана', label.area,
       label.legal, label.buffer, label.wobuf, label.crop, label.p1, label.p2, label.p3, label.p4,
       'Потенциал', 'Почвообработка', 'Сорт / хибрид', 'Размножение', 'Площ на сорта, дка', 'Сеитбена норма', 'кг/дка · сем./ха']
     const out: Cell[][] = view.map((r) => {
       const s0 = (r.seeds ?? [])[0]
-      return [r.field_name, r.code, r.isak_number, r.company_name, r.farm_base_name, r.settlement_name, r.work_field_name, r.area_da,
+      const so = sa.soilOf(r)
+      const soilTxt = (k: 'type' | 'tex' | 'dep') => sa.textOf(r, k) || (r.work_field_id ? 'няма данни' : null)
+      return [r.field_name, r.code, r.isak_number, r.company_name, r.farm_base_name, r.settlement_name, r.work_field_name,
+        soilTxt('type'), soilTxt('tex'), soilTxt('dep'), so?.has_map && so.soil_is_mixed ? mixText(so.soils) : null,
+        so?.has_map ? (so.soil_type_manual || so.mechanical_composition_manual || so.soil_depth_manual ? 'да' : null) : so?.soil_type_id != null ? 'да (без карта)' : null, r.area_da,
         r.legal_area_dka, r.fcy_id ? (r.buffer_strip_dka ?? 0) : null, r.area_wo_buffer_dka,
         cropLabel(r.crop), cropLabel(r.crop_prev1), cropLabel(r.crop_prev2), cropLabel(r.crop_prev3), cropLabel(r.crop_prev4),
         r.potential ?? null, r.tillage ?? null, (r.seeds ?? []).map((s) => s.variety).filter(Boolean).join(', ') || null,
@@ -391,6 +406,9 @@ export default function Rotation() {
                     {vis('company') && (<td>{r.company_name ?? <span className="empty">—</span>}</td>)}
                     {vis('base') && (<td>{r.farm_base_name ?? <span className="empty">—</span>}</td>)}
                     {vis('settlement') && (<td>{r.settlement_name ?? ''}</td>)}
+                    {vis('soil') && (<td onClick={soilOn ? stop : undefined}><SoilCell sa={sa} r={r} k="type" edit={soilOn} /></td>)}
+                    {vis('soiltex') && (<td onClick={soilOn ? stop : undefined}><SoilCell sa={sa} r={r} k="tex" edit={soilOn} /></td>)}
+                    {vis('soildep') && (<td onClick={soilOn ? stop : undefined}><SoilCell sa={sa} r={r} k="dep" edit={soilOn} /></td>)}
                     {vis('area') && (<td className="num" onClick={unl('area') ? stop : undefined}>{unl('area') ? <InlineArea ie={ie} r={r} /> : fmtDka(r.area_da)}</td>)}
                     {vis('legal') && (<td className="num" onClick={legalOn ? stop : undefined}>{legalOn ? <LegalInput le={le} r={r} which="legal" /> : (r.legal_area_dka != null ? fmtDka(r.legal_area_dka) : <span className="empty">—</span>)}</td>)}
                     {vis('buffer') && (<td className="num" onClick={legalOn ? stop : undefined}>{legalOn ? <LegalInput le={le} r={r} which="buffer" /> : (r.fcy_id ? fmtDka(r.buffer_strip_dka ?? 0) : <span className="empty">—</span>)}</td>)}
@@ -457,6 +475,7 @@ export default function Rotation() {
         </table>
       </div>
       {ie.confirmNode}
+      {sa.confirmNode}
     </>
   )
 }
