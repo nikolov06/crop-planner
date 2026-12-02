@@ -11,6 +11,8 @@ export type Planting = {
   crop_id: string
   crop_name: string
   planted_area_da: number | null
+  /** планирана технология на БЗС (Lin | HO) – от field_planting */
+  planned_oil_type?: string | null
 }
 export type PSeed = {
   planting_seed_id: string
@@ -51,7 +53,7 @@ export async function loadSeasons(): Promise<Season[]> {
 export async function loadSeedData(seasonId: number) {
   const [crops, varieties, batches, repros] = await Promise.all([
     fetchAll<Crop>((f, t) => supabase.from('crop').select('*').not('seeding_method', 'is', null).range(f, t)),
-    fetchAll<Variety>((f, t) => supabase.from('variety').select('variety_id,crop_id,name,seeds_per_pack,default_rate,tkw_g,germination_pct').order('name').order('variety_id').range(f, t)),
+    fetchAll<Variety>((f, t) => supabase.from('variety').select('variety_id,crop_id,name,seeds_per_pack,default_rate,tkw_g,germination_pct,oil_type,herbicide_tech,is_active').order('name').order('variety_id').range(f, t)),
     fetchAll<Batch>((f, t) => supabase.from('seed_batch').select('batch_id,variety_id,reproduction_id,tkw_g,germination_pct,seeds_per_pack').order('batch_id').range(f, t)),
     fetchAll<Repro>((f, t) => supabase.from('reproduction').select('reproduction_id,name').range(f, t)),
   ])
@@ -61,11 +63,20 @@ export async function loadSeedData(seasonId: number) {
       .select('planting_id,organization_id,field_name,company_name,farm_base_name,crop_id,crop_name,planted_area_da')
       .eq('season_id', seasonId).eq('role', 'main').order('field_name').order('planting_id').range(f, t)))
     .filter((p) => withSeeding.has(p.crop_id))
+  const planned = await loadPlannedTech()
+  for (const p of plantings) p.planned_oil_type = planned.get(p.planting_id) ?? null
   const ids = new Set(plantings.map((p) => p.planting_id))
   const pseeds = (await fetchAll<PSeed>((f, t) => supabase.from('planting_seed').select('*').order('planting_seed_id').range(f, t)))
     .filter((s) => ids.has(s.planting_id))
   const prices = await loadSeedPrices(seasonId)
   return { crops, varieties, batches, repros, plantings, pseeds, ...prices }
+}
+
+/** Планирана технология на БЗС (само попълнените). */
+export async function loadPlannedTech(): Promise<Map<string, string>> {
+  const rows = await fetchAll<{ planting_id: string; planned_oil_type: string }>((f, t) => supabase.from('field_planting')
+    .select('planting_id,planned_oil_type').not('planned_oil_type', 'is', null).order('planting_id').range(f, t))
+  return new Map(rows.map((r) => [r.planting_id, r.planned_oil_type]))
 }
 
 /** Избраните оферти за семена (v_seed_price_selected) по сорт. */

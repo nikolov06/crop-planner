@@ -3,6 +3,7 @@
 
 import { parseCsv, type Table } from './tableread.ts'
 import { calcRow, type Batch, type Calc, type Crop, type Variety } from './seedcalc.ts'
+import { parseOilType, planMatch, type OilType, type PlanMatch } from './seedtech.ts'
 
 // ───────── Нормализиране ─────────
 const LAT = 'AEOKMHPCTXB'
@@ -57,10 +58,11 @@ export function parsePasted(text: string): Table {
 }
 
 // ───────── Колони ─────────
-export type ColKey = 'bzs' | 'variety' | 'rate' | 'crop' | 'base' | 'area'
+export type ColKey = 'bzs' | 'variety' | 'rate' | 'crop' | 'base' | 'area' | 'tech'
 export type ColMap = Partial<Record<ColKey, number>>
 export const COL_LABEL: Record<ColKey, string> = {
   bzs: 'БЗС (име или номер)', variety: 'Сорт / хибрид', rate: 'Норма', crop: 'Култура', base: 'Стопанство / база', area: 'Площ',
+  tech: 'Технология (Lin/HO)',
 }
 
 const EXACT: Record<ColKey, string[]> = {
@@ -70,8 +72,9 @@ const EXACT: Record<ColKey, string[]> = {
   crop: ['култура'],
   base: ['стопанство', 'база', 'стопанскабаза'],
   area: ['площ', 'площдка', 'площдка'],
+  tech: ['технология', 'типмасло', 'технологияlinho', 'планиранатехнология'],
 }
-const PREFIX: Partial<Record<ColKey, string[]>> = { rate: ['норма'], area: ['площ'], variety: ['сортхибрид'] }
+const PREFIX: Partial<Record<ColKey, string[]>> = { rate: ['норма'], area: ['площ'], variety: ['сортхибрид'], tech: ['технология', 'типмасло', 'планиранатехн'] }
 
 /** Разпознава колоните по заглавията. `ambiguous` = има колона БЗС/сорт, която не е еднозначна. */
 export function detectColumns(headers: string[]): { map: ColMap; ambiguous: boolean } {
@@ -235,7 +238,7 @@ export function resolveVariety(raw: string, cropId: string, idx: VarietyIndex): 
 }
 
 // ───────── Редове от файла ─────────
-export type ImportLine = { line: number; bzsRaw: string; varietyRaw: string; rateRaw: string; cropRaw: string; baseRaw: string; areaRaw: string }
+export type ImportLine = { line: number; bzsRaw: string; varietyRaw: string; rateRaw: string; cropRaw: string; baseRaw: string; areaRaw: string; techRaw?: string }
 
 export function extractLines(table: Table, headerRow: number, map: ColMap): ImportLine[] {
   const g = (r: string[], k: ColKey) => (map[k] != null ? (r[map[k]!] ?? '').toString().trim() : '')
@@ -245,7 +248,7 @@ export function extractLines(table: Table, headerRow: number, map: ColMap): Impo
     const bzsRaw = g(r, 'bzs'), varietyRaw = g(r, 'variety')
     if (!bzsRaw && !varietyRaw) continue
     if (/^(общо|всичко|total)/i.test(bzsRaw)) continue
-    out.push({ line: i + 1, bzsRaw, varietyRaw, rateRaw: g(r, 'rate'), cropRaw: g(r, 'crop'), baseRaw: g(r, 'base'), areaRaw: g(r, 'area') })
+    out.push({ line: i + 1, bzsRaw, varietyRaw, rateRaw: g(r, 'rate'), cropRaw: g(r, 'crop'), baseRaw: g(r, 'base'), areaRaw: g(r, 'area'), techRaw: g(r, 'tech') })
   }
   return out
 }
@@ -282,6 +285,12 @@ export type PreviewRow = {
   /** вече е назначено точно това – не се записва */
   unchanged: boolean
   calc: Calc | null
+  /** планирана технология от файла (записва се в плана на БЗС); null = няма колона/празно/непозната */
+  planned: OilType | null
+  /** сегашната планирана технология на БЗС */
+  oldPlanned: string | null
+  /** планираната технология от файла срещу типа масло на хибрида от същия ред */
+  techMatch: PlanMatch
   status: Status
   reasons: string[]
   writable: boolean
@@ -301,6 +310,8 @@ export type PreviewInput = {
   /** култура по подразбиране от обхвата (за редове без намерено БЗС) */
   scopeCropId: string | null
   overwrite: boolean
+  /** сегашна планирана технология по planting_id (само попълнените) */
+  plannedByPlanting?: Map<string, string>
 }
 
 export function buildPreview(inp: PreviewInput): PreviewRow[] {
@@ -359,6 +370,16 @@ export function buildPreview(inp: PreviewInput): PreviewRow[] {
 
     if (planting && !((planting.planted_area_da ?? 0) > 0)) err('БЗС няма засята площ')
 
+    // планирана технология (по избор): записва се в плана на БЗС, сортът не се пипа
+    const oldPlanned = planting ? inp.plannedByPlanting?.get(planting.planting_id) ?? null : null
+    const pt = parseOilType(line.techRaw)
+    const planned: OilType | null = pt === 'Lin' || pt === 'HO' ? pt : null
+    if (pt === null) warn(`Непозната технология „${line.techRaw}“ (Lin или HO) – не се записва`)
+    const techMatch = planMatch(planned, variety?.oil_type)
+    if (techMatch === 'mismatch') warn(`Разминаване: планирано ${planned}, хибридът е ${variety?.oil_type}`)
+    else if (techMatch === 'unknown' && variety) reasons.push('Типът масло на хибрида не е попълнен')
+    const techChange = !!planned && planned !== oldPlanned
+
     let batchDropped = false, overwrites = false, unchanged = false
     if (seeds.length > 0) {
       const same = variety && seeds.length === 1 && old.variety_id === variety.variety_id
@@ -368,8 +389,10 @@ export function buildPreview(inp: PreviewInput): PreviewRow[] {
         if (seeds.some((s) => s.batch_id)) { batchDropped = true; warn('Партидата ще бъде премахната') }
       } else if (same && rate != null && Number(old.target_rate) !== rate) { overwrites = true; warn(`Норма ${old.target_rate} → ${rate}`) }
       else if (same && (old.addon ?? null) !== addon) { overwrites = true; warn('Сменя се добавката') }
+      else if (same && techChange) { overwrites = true; warn(`Планирана технология ${oldPlanned ?? '—'} → ${planned}`) }
       else { unchanged = true; reasons.push('Без промяна – вече е назначено същото') }
     }
+    if (techChange && !overwrites && !unchanged) reasons.push(`Планирана технология ${oldPlanned ?? '—'} → ${planned}`)
 
     // количество по сегашната логика
     let calc: Calc | null = null
@@ -380,7 +403,7 @@ export function buildPreview(inp: PreviewInput): PreviewRow[] {
 
     return {
       line, bzs, planting, bzsPicked, group, resolution, variety, addon, oldVariety, oldRate: old ? Number(old.target_rate) : null, oldCount: seeds.length,
-      rate, rateFrom, batchDropped, overwrites, unchanged, calc, status, reasons, writable: false,
+      rate, rateFrom, batchDropped, overwrites, unchanged, calc, planned, oldPlanned, techMatch, status, reasons, writable: false,
     }
   })
 
@@ -425,11 +448,12 @@ export function hybridGroups(rows: PreviewRow[]): UnknownGroup[] {
 }
 
 /** Инструкция за ChatGPT с колоните на шаблона и позволените хибриди. */
-export function chatGptInstruction(rateUnit: string, cropNames: string[], allowed: Map<string, string[]>): string {
-  const lists = [...allowed.entries()].map(([crop, names]) => `${crop}:\n${names.map((n) => `- ${n}`).join('\n')}`).join('\n\n')
+/** allowed: култура → хибриди; oils: име на хибрид → тип масло (Lin/HO), ако е попълнен. */
+export function chatGptInstruction(rateUnit: string, cropNames: string[], allowed: Map<string, string[]>, oils: Map<string, string> = new Map()): string {
+  const lists = [...allowed.entries()].map(([crop, names]) => `${crop}:\n${names.map((n) => `- ${n}${oils.get(n) ? ` — ${oils.get(n)}` : ''}`).join('\n')}`).join('\n\n')
   return [
     'Върни разпределението на сортовете/хибридите като markdown таблица с ТОЧНО тези колони, в този ред:',
-    `| БЗС | Култура | Площ | Стопанство | Сорт/Хибрид | Норма (${rateUnit}) |`,
+    `| БЗС | Култура | Площ | Стопанство | Сорт/Хибрид | Норма (${rateUnit}) | Технология (Lin/HO) |`,
     '',
     'Правила:',
     '- По един ред на БЗС. Не пропускай и не повтаряй БЗС.',
@@ -437,6 +461,8 @@ export function chatGptInstruction(rateUnit: string, cropNames: string[], allowe
     '- В „Сорт/Хибрид“ избирай САМО от списъка по-долу и пиши името точно както е там.',
     '- Ако към хибрида има добавка/технология (напр. Артемид), пиши я след „+“: „P64 LE 162 + Артемид“.',
     `- „Норма“ е по избор: ${rateUnit}. Ако не я знаеш, остави клетката празна.`,
+    '- „Технология (Lin/HO)“ е планираната технология за БЗС: Lin (линолов) или HO (високоолеинов). Запази стойността от шаблона; ако е празна и не е зададена, остави я празна.',
+    '- Избирай хибрид, чийто тип масло отговаря на технологията. Типът масло е след „—“ в списъка; НЕ го пиши в колоната „Сорт/Хибрид“.',
     '- Без обобщаващи редове, без бележки в таблицата.',
     '',
     `Позволени хибриди/сортове${cropNames.length ? ` (${cropNames.join(', ')})` : ''}:`,

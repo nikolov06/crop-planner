@@ -302,6 +302,7 @@ table.grid td.num input.cell-in { width: 72px; text-align: right; min-height: 26
 tr.lvl-total td { background: var(--surface-subtle); font-weight: 700; border-top: 2px solid var(--border, #ccc); }
 tr.lvl-base td { background: #e6eee8; font-weight: 700; }
 tr.lvl-crop td { background: #f3f7f4; font-weight: 600; }
+tr.lvl-sub td { background: var(--surface-subtle); border-top: 1px dashed var(--border, #ccc); }
 
 /* Смяна на култура: прозорецът е над формата за редакция; редове за преглед в планирането */
 .modal-backdrop.modal-top { z-index: 70; }

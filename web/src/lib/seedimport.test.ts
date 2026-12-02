@@ -8,7 +8,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   normBzs, varietyKey, parsePasted, detectColumns, findHeaderRow, extractLines, buildBzsIndex, buildVarietyIndex,
-  buildPreview, hybridGroups, summarize, toCropRate, matchBzs, resolveVariety, groupKey,
+  buildPreview, hybridGroups, summarize, toCropRate, matchBzs, resolveVariety, groupKey, chatGptInstruction,
   type PlantingRef, type SeedRow, type GroupChoice, type AliasRow, type FieldAlias, type PreviewInput,
 } from './seedimport.ts'
 import type { Crop, Variety, Batch } from './seedcalc.ts'
@@ -252,4 +252,57 @@ test('matchBzs и resolveVariety поотделно', () => {
   const vi = buildVarietyIndex(varieties, [])
   assert.equal(resolveVariety('p64 le 162 + артемид', SUN, vi).variety_id, 'v162a')
   assert.equal(resolveVariety('LG50550CLP', SUN, vi).variety_id, 'v550')
+})
+
+// ───────── Технология (Lin/HO) от файла ─────────
+test('технология: колоната се разпознава; разминаване с хибрида – жълто, но се записва', () => {
+  assert.equal(detectColumns(['БЗС', 'Сорт/Хибрид', 'Норма (сем./дка)', 'Технология (Lin/HO)']).map.tech, 3)
+  assert.equal(detectColumns(['БЗС', 'Хибрид', 'Тип масло']).map.tech, 2)
+  const vs = varieties.map((v) => ({ ...v, oil_type: v.variety_id === 'v244' ? 'HO' : 'Lin' }))
+  const text = `| БЗС | Хибрид | Норма | Технология |
+|---|---|---|---|
+| БАБУКА | P64 LP 146 | 6500 | HO |
+| 30-ТИ МАСИВ | P64 HE 244 | 6000 | HO |
+| 123-ТО ДЕРМЕН СЪРТ 2-2 | P64 LP 146 | 6000 | Lin |
+| КАЙСИЕВА ГРАДИНА - ДРЯНОВЕЦ | P64 LP 146 | 6000 | CLP |
+| ЛИВАДИТЕ 3 (РЕАЛНА ГРАНИЦА)-1 | P64 LP 146 | 6000 |  |
+`
+  const table = parsePasted(text)
+  const hr = findHeaderRow(table)
+  const rows = buildPreview(synthInput({
+    lines: extractLines(table, hr, detectColumns(table[hr]).map),
+    varieties: new Map(vs.map((v) => [v.variety_id, v])), varIdx: buildVarietyIndex(vs, []),
+    plannedByPlanting: new Map([['p2', 'HO']]),
+  }))
+  assert.deepEqual(rows.map((r) => [r.planned, r.techMatch, r.writable]), [
+    ['HO', 'mismatch', true],   // HO план, Lin хибрид → разминаване, но се записва
+    ['HO', 'ok', true],
+    ['Lin', 'ok', true],
+    [null, 'none', true],       // непозната стойност – не се записва технология, редът се записва
+    [null, 'none', true],       // празно – сегашната (HO) остава
+  ])
+  assert.equal(rows[0].status, 'yellow')
+  assert.ok(rows[0].reasons.some((x) => x.startsWith('Разминаване')))
+  assert.ok(rows[3].reasons.some((x) => x.startsWith('Непозната технология')))
+  assert.equal(rows[4].oldPlanned, 'HO')
+})
+
+test('технология: само смяна на технологията при вече назначен същия сорт – презапис', () => {
+  const text = `| БЗС | Хибрид | Норма | Технология |
+|---|---|---|---|
+| МЕРАТА 1-1 | P64 HE 244 | 6000 | HO |
+`
+  const table = parsePasted(text)
+  const hr = findHeaderRow(table)
+  const inp = (overwrite: boolean, planned = new Map<string, string>()) => buildPreview(synthInput({ lines: extractLines(table, hr, detectColumns(table[hr]).map), overwrite, plannedByPlanting: planned }))
+  assert.deepEqual([inp(false)[0].overwrites, inp(false)[0].writable, inp(true)[0].writable], [true, false, true])
+  // същата технология – без промяна
+  assert.equal(inp(true, new Map([['p6', 'HO']]))[0].unchanged, true)
+})
+
+test('инструкцията за ChatGPT съдържа колоната „Технология (Lin/HO)“ и типа масло на хибридите', () => {
+  const t = chatGptInstruction('сем./дка', ['Слънчоглед'], new Map([['Слънчоглед', ['P64 HE 244', 'P64 LP 146']]]), new Map([['P64 HE 244', 'HO']]))
+  assert.ok(t.includes('| Норма (сем./дка) | Технология (Lin/HO) |'))
+  assert.ok(t.includes('- P64 HE 244 — HO'))
+  assert.ok(t.includes('- P64 LP 146\n') || t.endsWith('- P64 LP 146'))
 })

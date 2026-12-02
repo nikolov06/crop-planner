@@ -3,7 +3,8 @@ import { cropLabel } from '../lib/format'
 import { MultiFilter, anyToken } from '../lib/multifilter'
 import { type Crop, type SeedPrice } from '../lib/seedcalc'
 import { loadSeasons, loadSeedData, rateForAvg, rateUnitOf, seedLine, type Planting, type Season, type SeedLine } from '../lib/seeddata'
-import { buildSeedRecap, cropTotals, orderLines, type Qty, type RecapInput, type RecapNode } from '../lib/seedrecap'
+import { buildSeedRecap, cropTotals, oilSubtotals, orderLines, type Qty, type RecapInput, type RecapNode } from '../lib/seedrecap'
+import { OIL_TYPES, herbLabel, planMatch } from '../lib/seedtech'
 import { bold, downloadXlsxBook, red, type Cell } from '../lib/xlsx'
 
 // Рекапитулация / заявка за семена: База → Култура → Сорт (фирмата е филтър – заявката е по база).
@@ -23,7 +24,8 @@ function QtyText({ q, packsDigits }: { q: Qty; packsDigits: 0 | 1 }) {
   return <>{parts.join(' · ')}</>
 }
 
-type Row = { p: Planting; crop: Crop; line: SeedLine; variety: string }
+type Row = { p: Planting; crop: Crop; line: SeedLine; variety: string; oil: string | null; herb: string | null }
+const EMPTY = '__empty'
 
 /** червен маркер „липсват данни“ (какво точно – в подсказката) */
 function Missing({ n, total, what }: { n: number; total?: number; what: string[] }) {
@@ -44,6 +46,7 @@ export default function SeedRecap() {
   const [companyF, setCompanyF] = useState('')
   const [baseF, setBaseF] = useState('')
   const [cropF, setCropF] = useState('')
+  const [oilF, setOilF] = useState('') // по типа масло на ХИБРИДА (какво реално ще се засее)
   const [closed, setClosed] = useState<Set<string>>(new Set())
 
   useEffect(() => {
@@ -70,7 +73,8 @@ export default function SeedRecap() {
         if (!p || !crop) continue
         withSeed.add(p.planting_id)
         const line = seedLine(crop, ps, ps.batch_id ? batchById.get(ps.batch_id) : undefined, varById.get(ps.variety_id), d.prices.get(ps.variety_id))
-        out.push({ p, crop, line, variety: varById.get(ps.variety_id)?.name ?? '—' })
+        const v = varById.get(ps.variety_id)
+        out.push({ p, crop, line, variety: v?.name ?? '—', oil: v?.oil_type ?? null, herb: v?.herbicide_tech ?? null })
       }
       setRows(out); setPrices(d.prices); setNoSeed(d.plantings.filter((p) => !withSeed.has(p.planting_id)).length); setError(null)
     }).catch((e) => { if (!off) setError((e as Error).message) }).finally(() => { if (!off) setLoading(false) })
@@ -83,13 +87,15 @@ export default function SeedRecap() {
   }, [rows])
 
   const filtered = useMemo(() => rows.filter((r) =>
-    anyToken(companyF, (t) => r.p.company_name === t) && anyToken(baseF, (t) => r.p.farm_base_name === t) && anyToken(cropF, (t) => r.p.crop_name === t)), [rows, companyF, baseF, cropF])
+    anyToken(companyF, (t) => r.p.company_name === t) && anyToken(baseF, (t) => r.p.farm_base_name === t) && anyToken(cropF, (t) => r.p.crop_name === t)
+    && anyToken(oilF, (t) => (t === EMPTY ? !r.oil : r.oil === t))), [rows, companyF, baseF, cropF, oilF])
 
   const inputs: RecapInput[] = useMemo(() => filtered.map((r) => ({
     company: r.p.company_name ?? '—', base: r.p.farm_base_name ?? '— без база', crop: r.p.crop_name,
     varietyId: r.line.ps.variety_id, variety: r.variety, unit: r.line.unit,
     area: Number(r.line.ps.area_da), rate: rateForAvg(r.crop, r.line), rateUnit: rateUnitOf(r.crop),
     need: r.line.need, withOverage: r.line.withOverage, missingWhat: r.line.calc.missingWhat,
+    oil: r.oil, herb: r.herb, planned: r.p.planned_oil_type ?? null,
   })), [filtered])
   const tree = useMemo(() => buildSeedRecap(inputs, prices), [inputs, prices])
 
@@ -121,27 +127,28 @@ export default function SeedRecap() {
     const unitText = (u: string) => (u === 'packs' ? 'торби' : 'т')
     // празно + червено вместо 0, когато нито едно БЗС няма данни
     const qty = (v: number | null, n: number): Cell => (v == null && n ? red('липсват данни') : v)
-    const order: Cell[][] = ol.map((l) => [l.base, l.crop, l.variety, unitText(l.unit), l.bzs, Math.round(l.area * 100) / 100,
+    const order: Cell[][] = ol.map((l) => [l.base, l.crop, l.variety, l.oil, herbLabel(l.herb), l.planned.join(', ') || null, unitText(l.unit), l.bzs, Math.round(l.area * 100) / 100,
       qty(l.need, l.missing), qty(l.withOverage, l.missing), qty(l.order, l.missing), l.supplier, l.price?.price ?? null, l.price ? UNIT_TEXT[l.price.unit] : null, l.mismatch ? null : l.value,
       l.missing ? red(missText(l.missing, l.missingWhat)) : null])
     const totals = cropTotals(ol)
     if (totals.length) order.push([])
     for (const t of totals) {
       const b = (v: number | null): Cell => (v == null ? (t.missing ? red('липсват данни') : null) : bold(v))
-      order.push([bold('Общо'), bold(t.crop), null, unitText(t.unit), bold(t.bzs), bold(Math.round(t.area * 100) / 100),
+      order.push([bold('Общо'), bold(t.crop), null, null, null, null, unitText(t.unit), bold(t.bzs), bold(Math.round(t.area * 100) / 100),
         b(t.need), b(t.withOverage), b(t.order), null, null, null, t.value == null ? null : bold(t.value),
         t.missing ? red(missText(t.missing, t.missingWhat)) : t.valuePartial ? 'стойността е непълна (сорт без избрана оферта)' : null])
     }
     const detail: Cell[][] = filtered
       .slice().sort((a, b) => (a.p.farm_base_name ?? '').localeCompare(b.p.farm_base_name ?? '', 'bg') || a.p.crop_name.localeCompare(b.p.crop_name, 'bg') || a.variety.localeCompare(b.variety, 'bg') || a.p.field_name.localeCompare(b.p.field_name, 'bg'))
-      .map((r) => [r.p.farm_base_name, r.p.company_name, r.p.crop_name, r.variety, r.line.ps.addon ?? null, r.p.field_name, Number(r.line.ps.area_da),
+      .map((r) => [r.p.farm_base_name, r.p.company_name, r.p.crop_name, r.variety,
+        r.p.planned_oil_type ?? null, planMatch(r.p.planned_oil_type, r.oil) === 'mismatch' ? red(r.oil ?? '') : r.oil, herbLabel(r.herb), r.line.ps.addon ?? null, r.p.field_name, Number(r.line.ps.area_da),
         rateForAvg(r.crop, r.line), rateUnitOf(r.crop), r.line.calc.overagePct,
         r.line.need ?? (r.line.calc.missing ? red('липсват данни') : null), r.line.withOverage ?? (r.line.calc.missing ? red('липсват данни') : null), r.line.unit === 'packs' ? 'торби' : 'т',
         r.line.price?.supplier ?? null, r.line.price?.price ?? null, r.line.price ? UNIT_TEXT[r.line.price.unit] : null, r.line.value,
         r.line.calc.missing ? red(`липсват данни${r.line.calc.missingWhat.length ? `: ${r.line.calc.missingWhat.join(', ')}` : ''}`) : null])
     downloadXlsxBook(`заявка_семена_${seasonLabel.replace('/', '-')}.xlsx`, [
-      { name: 'Заявка', headers: ['База', 'Култура', 'Сорт / хибрид', 'Мерна ед.', 'БЗС', 'дка', 'Нужда', 'С преразход', 'За заявка', 'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'Забележка'], rows: order },
-      { name: 'Детайл по БЗС', headers: ['База', 'Фирма', 'Култура', 'Сорт / хибрид', 'Добавка', 'БЗС', 'дка', 'Норма', 'Ед. норма', 'Преразход, %', 'Нужда', 'С преразход', 'Мерна ед.', 'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'Забележка'], rows: detail },
+      { name: 'Заявка', headers: ['База', 'Култура', 'Сорт / хибрид', 'Тип масло', 'Херб. техн.', 'Планирана техн. (БЗС)', 'Мерна ед.', 'БЗС', 'дка', 'Нужда', 'С преразход', 'За заявка', 'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'Забележка'], rows: order },
+      { name: 'Детайл по БЗС', headers: ['База', 'Фирма', 'Култура', 'Сорт / хибрид', 'Планирана технология', 'Тип масло (хибрид)', 'Херб. техн. (хибрид)', 'Добавка', 'БЗС', 'дка', 'Норма', 'Ед. норма', 'Преразход, %', 'Нужда', 'С преразход', 'Мерна ед.', 'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'Забележка'], rows: detail },
     ])
   }
 
@@ -155,7 +162,7 @@ export default function SeedRecap() {
     const q = (x: Qty) => (packs ? x.packs : x.t)
     return (
       <tr key={v.key + v.label}>
-        <td style={{ paddingLeft: 40 }}>{v.label}{v.missingQty > 0 && <Missing n={v.missingQty} total={v.n} what={v.missingWhat} />}</td>
+        <td style={{ paddingLeft: 40 }}>{v.label}{(v.oil || v.herb) && <span className="muted" style={{ fontSize: 12 }}> · {[v.oil, herbLabel(v.herb)].filter(Boolean).join(' · ')}</span>}{v.missingQty > 0 && <Missing n={v.missingQty} total={v.n} what={v.missingWhat} />}</td>
         <td className="num">{v.n}</td>
         <td className="num">{fmtN(v.area, 0)}</td>
         <td className="num">{v.avgRate != null ? <>{fmtN(v.avgRate, v.rateUnit === 'кг/дка' ? 1 : 0)}<span className="muted"> {v.rateUnit}</span></> : ''}</td>
@@ -168,6 +175,22 @@ export default function SeedRecap() {
         {perDa(v)}
       </tr>
     )
+  }
+  // подсуми по тип масло на хибрида (само за култура с попълнен тип масло)
+  const oilRows = (c: RecapNode) => {
+    if (!c.children.some((v) => v.oil)) return null
+    return oilSubtotals(c).map((x) => (
+      <tr key={`oil|${c.key}|${x.oil ?? ''}`} className="lvl-sub">
+        <td style={{ paddingLeft: 40 }}><em>Общо {x.oil ?? 'без тип масло'}</em></td>
+        <td className="num">{x.n}</td>
+        <td className="num">{fmtN(x.area, 0)}</td>
+        <td /><td /><td />
+        <td className="num">{x.noQty ? '' : <><strong>{fmtN(x.order.packs || x.order.t, x.order.packs ? 0 : 2)}</strong><span className="muted"> {x.order.packs ? 'торби' : 'т'}</span></>}</td>
+        <td /><td />
+        <td className="num">{x.value != null ? fmtN(x.value, 2) : ''}{x.priceMissing && <span className="chip warn" style={{ marginLeft: 4 }} title="Има хибрид без избрана оферта – стойността е непълна">{x.value != null ? '+ ?' : '—'}</span>}</td>
+        <td className="num">{x.value != null && !x.priceMissing && x.area > 0 ? fmtN(x.value / x.area, 2) : ''}</td>
+      </tr>
+    ))
   }
   const groupRow = (n: RecapNode, cls: string, indent: number, extra?: React.ReactNode) => (
     <tr key={n.level + n.key} className={cls} onClick={() => toggle(n.level + n.key)} style={{ cursor: 'pointer' }}>
@@ -207,6 +230,9 @@ export default function SeedRecap() {
         <label className="field">Култура
           <MultiFilter value={cropF} onChange={setCropF} ariaLabel="Култура" options={opts.crops.map((c) => ({ value: c, label: cropLabel(c) }))} />
         </label>
+        <label className="field">Тип масло (хибрид)
+          <MultiFilter value={oilF} onChange={setOilF} ariaLabel="Тип масло на хибрида" specials={[{ value: EMPTY, label: '— празно —' }]} options={OIL_TYPES.map((o) => ({ value: o, label: o }))} />
+        </label>
         <button className="btn outline" onClick={() => setClosed(new Set(tree.children.map((b) => 'base' + b.key)))}>Свий базите</button>
         <button className="btn outline" onClick={() => setClosed(new Set())}>Разгъни всичко</button>
         <button className="btn" onClick={exportXlsx} disabled={loading || tree.children.length === 0}>Excel – заявка</button>
@@ -230,6 +256,7 @@ export default function SeedRecap() {
                   <Fragment key={c.key}>
                     {groupRow(c, 'lvl-crop', 22)}
                     {!closed.has('crop' + c.key) && c.children.map(renderVariety)}
+                    {!closed.has('crop' + c.key) && oilRows(c)}
                   </Fragment>
                 ))}
               </Fragment>
@@ -250,6 +277,7 @@ export default function SeedRecap() {
       <div className="muted" style={{ fontSize: 13, margin: '6px 0 16px' }}>
         Заявката е по база: торбите на БЗС (с 1 знак, с преразход) се сумират и закръглят нагоре за Сорт × База; по-горните суми са от закръглените.
         Тоновете се сумират с 2 знака. Стойността е „За заявка“ × цената на избраната оферта (кг ↔ т се превръща; торба ↔ маса – не).
+        „Общо Lin / HO“ е по типа масло на хибрида (какво реално ще се засее), не по планираната технология.
       </div>
 
       {byCompany.length > 0 && (
