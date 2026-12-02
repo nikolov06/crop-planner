@@ -5,6 +5,7 @@ import { fmtArea, fmtInt, cropLabel } from '../lib/format'
 import { readTableSheets, type Table } from '../lib/tableread'
 import { downloadXlsx } from '../lib/xlsx'
 import { type Batch, type Crop, type Variety } from '../lib/seedcalc'
+import { loadPlannedTech } from '../lib/seeddata'
 import {
   COL_LABEL, buildBzsIndex, buildPreview, buildVarietyIndex, chatGptInstruction, detectColumns, extractLines, findHeaderRow,
   hybridGroups, parsePasted, summarize, toCropRate, parseNum, varietyKey,
@@ -29,7 +30,7 @@ async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ da
 const STATUS_LABEL: Record<Status, string> = { green: 'Готов', yellow: 'Внимание', red: 'Проблем' }
 const STATUS_CLASS: Record<Status, string> = { green: 'chip ok', yellow: 'chip warn', red: 'chip err' }
 const rateUnit = (c: Crop | undefined | null) => (c?.rate_basis === 'germ_seeds_m2' ? 'к.с./м²' : c?.rate_basis === 'seeds_da' ? 'сем./дка' : '')
-const COLS: ColKey[] = ['bzs', 'variety', 'rate', 'crop', 'base', 'area']
+const COLS: ColKey[] = ['bzs', 'variety', 'rate', 'crop', 'base', 'area', 'tech']
 
 export default function SeedImport({ defaults, onClose, onDone }: {
   defaults: { crop?: string; company?: string; base?: string }
@@ -45,6 +46,7 @@ export default function SeedImport({ defaults, onClose, onDone }: {
   const [aliases, setAliases] = useState<AliasRow[]>([])
   const [fieldAliases, setFieldAliases] = useState<FieldAlias[]>([])
   const [seeds, setSeeds] = useState<SeedRow[]>([])
+  const [planned, setPlanned] = useState<Map<string, string>>(new Map())
   const [batches, setBatches] = useState<Batch[]>([])
   const [isAdmin, setIsAdmin] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -79,7 +81,7 @@ export default function SeedImport({ defaults, onClose, onDone }: {
         const [se, cr, va, al, fa, ba, me] = await Promise.all([
           supabase.from('season').select('season_id,label,year_end,is_current').order('year_end', { ascending: false }),
           fetchAll<Crop>((f, t) => supabase.from('crop').select('*').not('seeding_method', 'is', null).range(f, t)),
-          fetchAll<Variety>((f, t) => supabase.from('variety').select('variety_id,crop_id,name,seeds_per_pack,default_rate').order('name').range(f, t)),
+          fetchAll<Variety>((f, t) => supabase.from('variety').select('variety_id,crop_id,name,seeds_per_pack,default_rate,oil_type,herbicide_tech,is_active').order('name').range(f, t)),
           fetchAll<AliasRow>((f, t) => supabase.from('variety_alias').select('crop_id,alias_normalized,variety_id').range(f, t)),
           fetchAll<FieldAlias>((f, t) => supabase.from('field_alias').select('field_id,alias_name').order('alias_id').range(f, t)),
           fetchAll<Batch>((f, t) => supabase.from('seed_batch').select('batch_id,variety_id,reproduction_id,tkw_g,germination_pct,seeds_per_pack').range(f, t)),
@@ -110,6 +112,7 @@ export default function SeedImport({ defaults, onClose, onDone }: {
       const ps = await fetchAll<SeedRow & { planting_seed_id: string }>((f, t) => supabase.from('planting_seed')
         .select('planting_seed_id,planting_id,variety_id,batch_id,target_rate,overage_pct,addon').order('planting_seed_id').range(f, t))
       setPlantings(pl); setSeeds(ps.filter((s) => ids.has(s.planting_id)))
+      setPlanned(await loadPlannedTech())
     } catch (e) { setError((e as Error).message) }
     setLoading(false)
   }
@@ -170,8 +173,8 @@ export default function SeedImport({ defaults, onClose, onDone }: {
   }, [seeds])
   const rows: PreviewRow[] = useMemo(() => step !== 'preview' ? [] : buildPreview({
     lines, bzsIdx, varIdx, crops: cropById, varieties: varById, batches: new Map(batches.map((b) => [b.batch_id, b])),
-    seedsByPlanting, bzsChoice, groupChoice, scopeCropId, overwrite,
-  }), [step, lines, bzsIdx, varIdx, cropById, varById, batches, seedsByPlanting, bzsChoice, groupChoice, scopeCropId, overwrite])
+    seedsByPlanting, bzsChoice, groupChoice, scopeCropId, overwrite, plannedByPlanting: planned,
+  }), [step, lines, bzsIdx, varIdx, cropById, varById, batches, seedsByPlanting, bzsChoice, groupChoice, scopeCropId, overwrite, planned])
   const groups = useMemo(() => hybridGroups(rows), [rows])
   const summary = useMemo(() => summarize(rows), [rows])
   const counts = useMemo(() => ({
@@ -187,7 +190,7 @@ export default function SeedImport({ defaults, onClose, onDone }: {
   async function createVariety(cropId: string, raw: string, key: string) {
     const name = (raw.includes('+') ? raw.slice(0, raw.indexOf('+')) : raw).replace(/\s+/g, ' ').trim()
     setBusy(true); setError(null)
-    const ins = await supabase.from('variety').insert({ crop_id: cropId, name }).select('variety_id,crop_id,name,seeds_per_pack,default_rate').single()
+    const ins = await supabase.from('variety').insert({ crop_id: cropId, name }).select('variety_id,crop_id,name,seeds_per_pack,default_rate,oil_type,herbicide_tech').single()
     setBusy(false)
     if (ins.error) { setError(ins.error.message); return }
     const v = ins.data as Variety
@@ -222,7 +225,8 @@ export default function SeedImport({ defaults, onClose, onDone }: {
       p_file_name: fileName ?? 'поставен текст',
       p_rows_in_file: rows.length,
       p_overwrite: overwrite,
-      p_items: items.map((r) => ({ planting_id: r.planting!.planting_id, variety_id: r.variety!.variety_id, target_rate: r.rate, addon: r.addon, source_name: r.line.bzsRaw })),
+      p_items: items.map((r) => ({ planting_id: r.planting!.planting_id, variety_id: r.variety!.variety_id, target_rate: r.rate, addon: r.addon, source_name: r.line.bzsRaw,
+        ...(r.planned ? { planned_oil_type: r.planned } : {}) })),
       p_aliases: aliasList,
       p_rates: rateList,
     })
@@ -238,15 +242,16 @@ export default function SeedImport({ defaults, onClose, onDone }: {
     const rowsX = scope.map((p) => {
       const s = seedsByPlanting.get(p.planting_id)?.[0]
       const v = s ? varById.get(s.variety_id) : undefined
-      return [p.field_name, cropLabel(p.crop_name), p.planted_area_da, p.farm_base_name, v ? `${v.name}${s?.addon ? ` + ${s.addon}` : ''}` : '', s?.target_rate ?? null]
+      return [p.field_name, cropLabel(p.crop_name), p.planted_area_da, p.farm_base_name, v ? `${v.name}${s?.addon ? ` + ${s.addon}` : ''}` : '', s?.target_rate ?? null, planned.get(p.planting_id) ?? '']
     })
     const season = seasons.find((s) => s.season_id === seasonId)?.label.replace('/', '-') ?? ''
-    downloadXlsx(`Сортове_шаблон_${season}.xlsx`, 'Сортове', ['БЗС', 'Култура', 'Площ', 'Стопанство', 'Сорт/Хибрид', `Норма (${templateUnit})`], rowsX)
+    downloadXlsx(`Сортове_шаблон_${season}.xlsx`, 'Сортове', ['БЗС', 'Култура', 'Площ', 'Стопанство', 'Сорт/Хибрид', `Норма (${templateUnit})`, 'Технология (Lin/HO)'], rowsX)
   }
   async function copyInstruction() {
     const allowed = new Map<string, string[]>()
-    for (const c of scopeCrops) allowed.set(cropLabel(c.name_bg), varieties.filter((v) => v.crop_id === c.crop_id).map((v) => v.name))
-    const t = chatGptInstruction(templateUnit, scopeCrops.map((c) => cropLabel(c.name_bg)), allowed)
+    for (const c of scopeCrops) allowed.set(cropLabel(c.name_bg), varieties.filter((v) => v.crop_id === c.crop_id && v.is_active !== false).map((v) => v.name))
+    const oils = new Map(varieties.filter((v) => v.oil_type).map((v) => [v.name, v.oil_type as string]))
+    const t = chatGptInstruction(templateUnit, scopeCrops.map((c) => cropLabel(c.name_bg)), allowed, oils)
     try { await navigator.clipboard.writeText(t); setInfo('Инструкцията за ChatGPT е копирана. Постави я в ChatGPT заедно с шаблона.') }
     catch { setText(t); setInfo('Браузърът не позволи копиране – инструкцията е поставена в полето, копирай я оттам.') }
   }
@@ -443,7 +448,7 @@ export default function SeedImport({ defaults, onClose, onDone }: {
           <div className="card" style={{ maxHeight: '55vh', overflowY: 'auto' }}>
             <table className="grid">
               <thead>
-                <tr><th>Ред</th><th>БЗС (файл → намерено)</th><th>Фирма / база</th><th>Култура</th><th className="num">Площ</th><th>Сорт (стар → нов)</th><th>Добавка</th><th className="num">Норма</th><th className="num">Количество</th><th>Статус</th></tr>
+                <tr><th>Ред</th><th>БЗС (файл → намерено)</th><th>Фирма / база</th><th>Култура</th><th className="num">Площ</th><th>Сорт (стар → нов)</th><th title="Планирана технология на БЗС (стара → от файла)">Технология</th><th>Добавка</th><th className="num">Норма</th><th className="num">Количество</th><th>Статус</th></tr>
               </thead>
               <tbody>
                 {shown.map((r) => {
@@ -471,6 +476,11 @@ export default function SeedImport({ defaults, onClose, onDone }: {
                         {r.oldVariety && r.oldVariety.variety_id !== r.variety?.variety_id && <><span className="muted" style={{ textDecoration: 'line-through' }}>{r.oldVariety.name}</span> → </>}
                         {r.variety?.name ?? <span className="muted">{r.line.varietyRaw}</span>}
                       </td>
+                      <td>
+                        {r.planned ? <>{r.oldPlanned && r.oldPlanned !== r.planned && <><span className="muted" style={{ textDecoration: 'line-through' }}>{r.oldPlanned}</span> → </>}{r.planned}</>
+                          : r.oldPlanned ? <span className="muted" title="Без технология във файла – остава сегашната">{r.oldPlanned}</span> : ''}
+                        {r.techMatch === 'mismatch' && <div><span className="chip warn" title={`Хибридът е ${r.variety?.oil_type}`}>разминаване</span></div>}
+                      </td>
                       <td>{r.addon ?? ''}</td>
                       <td className="num">{r.rate != null ? fmtInt(r.rate) : ''}{r.rate != null && <span className="muted"> {rateUnit(crop)}</span>}
                         {r.rateFrom && r.rateFrom !== 'file' && <div className="muted" style={{ fontSize: 12 }}>{r.rateFrom === 'group' ? 'от блока' : r.rateFrom === 'variety' ? 'за сорта' : 'текуща'}</div>}</td>
@@ -482,7 +492,7 @@ export default function SeedImport({ defaults, onClose, onDone }: {
                     </tr>
                   )
                 })}
-                {shown.length === 0 && <tr><td colSpan={10} className="empty">Няма редове с този статус.</td></tr>}
+                {shown.length === 0 && <tr><td colSpan={11} className="empty">Няма редове с този статус.</td></tr>}
               </tbody>
             </table>
           </div>

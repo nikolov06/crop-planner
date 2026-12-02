@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { downloadXlsx, type Cell } from '../lib/xlsx'
+import { herbLabel } from '../lib/seedtech'
 
 type Col = { key: string; label: string; num?: boolean; bool?: boolean }
 type Opt = { value: string; label: string }
@@ -60,11 +61,15 @@ const NOMS: Nom[] = [
   { id: 'variety', label: 'Сортове / хибриди', table: 'variety', pk: 'variety_id', order: 'name',
     cols: [
       { key: 'name', label: 'Сорт / хибрид' }, { key: 'crop(name_bg)', label: 'Култура' }, { key: 'breeder', label: 'Селекционер' },
-      { key: 'technology', label: 'Технология' }, { key: 'tkw_g', label: 'МХЗ, г', num: true }, { key: 'germination_pct', label: 'Кълняемост, %', num: true }, { key: 'seeds_eff', label: 'Семена в торба', num: true }, { key: 'is_active', label: 'Активен', bool: true } ],
+      { key: 'technology', label: 'Технология' }, { key: 'oil_type', label: 'Тип масло' }, { key: 'herb_label', label: 'Херб. техн.' }, { key: 'tkw_g', label: 'МХЗ, г', num: true }, { key: 'germination_pct', label: 'Кълняемост, %', num: true }, { key: 'seeds_eff', label: 'Семена в торба', num: true }, { key: 'is_active', label: 'Активен', bool: true } ],
     select: '*, crop(name_bg, default_seeds_per_pack)',
     fields: [
       { key: 'crop_id', label: 'Култура', type: 'fk', fk: cropFk, required: true }, { key: 'name', label: 'Сорт / хибрид', type: 'text', required: true },
       { key: 'breeder', label: 'Селекционер', type: 'text' }, { key: 'technology', label: 'Технология', type: 'text' },
+      { key: 'oil_type', label: 'Тип масло', type: 'select', options: [{ value: 'Lin', label: 'Lin (линолов)' }, { value: 'HO', label: 'HO (високоолеинов)' }],
+        hint: 'Празно – неприложимо. При нов сорт слънчоглед с празни „Тип масло“ и „Херб. техн.“ се попълват автоматично от името (HO → HO, иначе Lin).' },
+      { key: 'herbicide_tech', label: 'Херб. технология', type: 'select', options: [{ value: 'CLP', label: 'CLP' }, { value: 'CL', label: 'CL' }, { value: 'SX', label: 'SX (Express)' }, { value: 'CONV', label: 'Конвенционален' }],
+        hint: 'Празно – неприложимо. Автоматично за нов сорт слънчоглед: CLP / CL / SX (Express, EXP, HTS) / иначе Конвенционален.' },
       { key: 'seeds_per_pack', label: 'Семена в торба', type: 'num', hint: 'Попълва се само ако се различава от стойността по подразбиране за културата.' },
       { key: 'tkw_g', label: 'Маса на 1000 семена, г', type: 'num', hint: 'По подразбиране за сорта; партидата и БЗС могат да я сменят.' },
       { key: 'germination_pct', label: 'Кълняемост, %', type: 'num', hint: 'По подразбиране за сорта; партидата и БЗС могат да я сменят.' },
@@ -228,6 +233,7 @@ const NOMS: Nom[] = [
 ]
 
 function getVal(row: Record<string, unknown>, key: string): unknown {
+  if (key === 'herb_label') return herbLabel(row.herbicide_tech as string | null)
   if (key === 'seeds_eff') {
     const own = row.seeds_per_pack as number | null
     const crop = row.crop as { default_seeds_per_pack?: number | null } | null

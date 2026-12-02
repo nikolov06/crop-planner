@@ -25,6 +25,10 @@ export type RecapInput = {
   withOverage: number | null
   /** какво липсва за количеството на БЗС (кълняемост, МХЗ, семена в торба) */
   missingWhat?: string[]
+  /** технология на хибрида (от сорта) и планирана технология на БЗС */
+  oil?: string | null
+  herb?: string | null
+  planned?: string | null
 }
 export type Qty = { packs: number; t: number }
 export type RecapNode = {
@@ -51,6 +55,10 @@ export type RecapNode = {
   missingWhat: string[]
   /** нито едно БЗС няма данни – количеството и стойността се показват празни, не 0 */
   noQty: boolean
+  /** само на ниво сорт: тип масло и херб. технология на хибрида, планираните технологии на БЗС-тата */
+  oil?: string | null
+  herb?: string | null
+  planned?: string[]
   children: RecapNode[]
 }
 
@@ -84,8 +92,28 @@ function leaf(rows: RecapInput[], price: SeedPrice | undefined): RecapNode {
     withOverage: perUnit(u, u === 'packs' ? round1(ov) : round2(ov)),
     order: perUnit(u, ord), unit: u, price,
     value: cost.value == null ? null : round2(cost.value),
-    priceMissing: !noQty && (!price || cost.value == null), unitMismatch: cost.mismatch, missingQty, missingWhat: [...what], noQty, children: [],
+    priceMissing: !noQty && (!price || cost.value == null), unitMismatch: cost.mismatch, missingQty, missingWhat: [...what], noQty,
+    oil: r0.oil ?? null, herb: r0.herb ?? null,
+    planned: [...new Set(rows.map((r) => r.planned).filter((x): x is string => !!x))].sort(),
+    children: [],
   }
+}
+
+/** Подсуми по тип масло на хибрида в една култура на една база (Lin / HO / без тип) – от редовете Сорт × База. */
+export type OilSubtotal = { oil: string | null; n: number; area: number; order: Qty; value: number | null; priceMissing: boolean; noQty: boolean }
+export function oilSubtotals(crop: RecapNode): OilSubtotal[] {
+  const m = new Map<string, OilSubtotal & { anyValue: boolean }>()
+  for (const v of crop.children) {
+    const k = v.oil ?? ''
+    const x = m.get(k) ?? { oil: v.oil ?? null, n: 0, area: 0, order: zero(), value: 0, priceMissing: false, noQty: true, anyValue: false }
+    x.n += v.n; x.area += v.area; x.order = add(x.order, v.order)
+    if (!v.noQty) x.noQty = false
+    if (v.value != null) { x.value = round2((x.value ?? 0) + v.value); x.anyValue = true }
+    x.priceMissing ||= v.priceMissing
+    m.set(k, x)
+  }
+  const rank = (o: string | null) => (o === 'Lin' ? 0 : o === 'HO' ? 1 : 2)
+  return [...m.values()].sort((a, b) => rank(a.oil) - rank(b.oil)).map(({ anyValue, ...x }) => ({ ...x, value: anyValue ? x.value : null }))
 }
 
 function sumNodes(level: RecapNode['level'], key: string, label: string, kids: RecapNode[]): RecapNode {
@@ -141,6 +169,7 @@ export type OrderLine = {
   supplier: string | null; price: SeedPrice | undefined; value: number | null; mismatch: boolean
   /** БЗС без данни и какво липсва */
   missing: number; missingWhat: string[]
+  oil: string | null; herb: string | null; planned: string[]
 }
 export function orderLines(tree: RecapNode): OrderLine[] {
   const out: OrderLine[] = []
@@ -148,7 +177,8 @@ export function orderLines(tree: RecapNode): OrderLine[] {
     const u = v.unit ?? 'packs'
     const q = (x: Qty) => (v.noQty ? null : u === 'packs' ? x.packs : x.t)
     out.push({ base: ba.label, crop: cr.label, variety: v.label, unit: u, bzs: v.n, area: v.area, need: q(v.need), withOverage: q(v.withOverage), order: q(v.order),
-      supplier: v.price?.supplier ?? null, price: v.price, value: v.value, mismatch: v.unitMismatch, missing: v.missingQty, missingWhat: v.missingWhat })
+      supplier: v.price?.supplier ?? null, price: v.price, value: v.value, mismatch: v.unitMismatch, missing: v.missingQty, missingWhat: v.missingWhat,
+      oil: v.oil ?? null, herb: v.herb ?? null, planned: v.planned ?? [] })
   }
   return out.sort((a, b) => a.base.localeCompare(b.base, 'bg') || (a.supplier ?? '').localeCompare(b.supplier ?? '', 'bg') || a.variety.localeCompare(b.variety, 'bg'))
 }

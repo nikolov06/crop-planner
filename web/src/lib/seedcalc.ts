@@ -24,6 +24,9 @@ export type Crop = {
 export type Variety = {
   variety_id: string; crop_id: string; name: string; seeds_per_pack: number | null; default_rate?: number | null
   tkw_g?: number | null; germination_pct?: number | null
+  /** технология на хибрида: Lin | HO и CLP | CL | SX | CONV */
+  oil_type?: string | null; herbicide_tech?: string | null
+  is_active?: boolean
 }
 export type Batch = {
   batch_id: string
