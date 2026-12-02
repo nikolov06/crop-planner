@@ -1,8 +1,10 @@
 -- Почвени данни на ниво обработваемо поле (work_field) от картите на Пушкаров (1:400 000).
+-- Източник: таблица „Почви по полета“ (Pochvi_po_obrabotvaemi_poleta_v11.xlsx); по желание и контури от SQLite (soil_details).
 -- Почвата е характеристика на земята, а БЗС се сменят по сезони, затова всичко е към work_field.
 --
 -- 1. Номенклатури soil_texture_class (механичен състав) и soil_depth_class (дълбочина на почвения хоризонт).
--- 2. work_field_soil_source – всички почвени контури на обработваемото поле, сурови стойности, само за четене.
+-- 2. work_field_soil_source – стойностите от източника за обработваемото поле (сурови, само за четене): ред от таблицата
+--    или почвен контур; при няколко реда на едно поле – дял по площ, доминиращият става работна стойност.
 -- 3. Работни стойности в work_field (mechanical_composition_id, horizon_depth_class_id, soil_type) + кой/кога е редактирал.
 -- 4. v_work_field_soil – работни стойности, доминиращ контур, „смесено“, „ръчно коригирано“, всички контури.
 -- 5. reset_work_field_soil – „Върни към Пушкаров“.
@@ -65,26 +67,29 @@ create table public.work_field_soil_source (
   work_field_id      uuid not null references public.work_field(work_field_id) on delete cascade,
   source_name        text not null,
   source_base        text,
-  contour_gid        integer not null,
-  soil_code          integer not null,
+  contour_gid        integer,
+  soil_code          integer,
   texture_raw        text,
   profile_class_raw  text,
   soil_type_bg       text,
   fao_code           text,
   fao_name           text,
   erosia_code        integer,
-  share_field        double precision not null,
+  share_field        double precision,
   soil_area_dka      double precision,
   field_area_dka     double precision,
   map_scale          text not null default '1:400000',
   source             text not null default 'Пушкаров',
-  imported_at        timestamptz not null default now(),
-  unique (work_field_id, contour_gid, soil_code)
+  imported_at        timestamptz not null default now()
 );
 comment on table public.work_field_soil_source is 'Почвени контури, които пресичат обработваемото поле (карти на Пушкаров, 1:400 000). Сурови стойности точно както са в източника; само за четене – пише се само от импорта.';
-comment on column public.work_field_soil_source.source_name is 'Име на обработваемото поле в източника (field_latin).';
-comment on column public.work_field_soil_source.share_field is 'Дял на контура от полигона на обработваемото поле (0–1), както е в източника; сборът може леко да надхвърля 1.';
+comment on column public.work_field_soil_source.source_name is 'Име(на) в източника, от които е редът (обработваемо поле или БЗС).';
+comment on column public.work_field_soil_source.texture_raw is 'Механичен състав както е в източника („Средна (medium)“ или „medium“); класът е по кода в скобите.';
+comment on column public.work_field_soil_source.contour_gid is 'Почвен контур (само за източник с контури); празно за ред от таблицата.';
+comment on column public.work_field_soil_source.share_field is 'Дял от обработваемото поле (0–1): на контура (от източника) или по площта на БЗС-тата с тази стойност; сборът може леко да надхвърля 1.';
 create index work_field_soil_source_wf on public.work_field_soil_source (work_field_id);
+create unique index work_field_soil_source_key on public.work_field_soil_source
+  (work_field_id, source_name, coalesce(contour_gid, -1), coalesce(soil_code, -1));
 create trigger aa_work_field_soil_source_org before insert or update on public.work_field_soil_source
   for each row execute function app.inherit_org('work_field', 'work_field_id', 'work_field_id');
 
@@ -113,7 +118,7 @@ comment on column public.work_field.soil_edited_at is 'Кога последно
 create view public.v_work_field_soil with (security_invoker = true) as
 with ranked as (
   select s.*, row_number() over (partition by s.work_field_id
-                                 order by s.share_field desc, s.soil_area_dka desc nulls last, s.contour_gid, s.soil_code) as rn
+                                 order by s.share_field desc nulls last, s.soil_area_dka desc nulls last, s.contour_gid nulls last, s.soil_code nulls last, s.source_name) as rn
     from public.work_field_soil_source s
 )
 select
@@ -131,21 +136,21 @@ select
         or wf.horizon_depth_class_id is distinct from ddc.depth_class_id)) as is_manual,
   coalesce((
     select jsonb_agg(jsonb_build_object(
-             'gid', s.contour_gid, 'soil_code', s.soil_code,
+             'gid', s.contour_gid, 'soil_code', s.soil_code, 'source_name', s.source_name,
              'texture_raw', s.texture_raw, 'texture', t2.name_bg,
              'profile_raw', s.profile_class_raw, 'depth', d2.name_bg,
              'soil_type', s.soil_type_bg, 'fao_code', s.fao_code, 'fao_name', s.fao_name,
              'share', s.share_field, 'area_dka', s.soil_area_dka)
-           order by s.share_field desc, s.soil_area_dka desc nulls last, s.contour_gid, s.soil_code)
+           order by s.share_field desc nulls last, s.soil_area_dka desc nulls last, s.contour_gid nulls last, s.soil_code nulls last, s.source_name)
       from public.work_field_soil_source s
-      left join public.soil_texture_class t2 on t2.source_code = s.texture_raw
+      left join public.soil_texture_class t2 on t2.source_code = coalesce(substring(s.texture_raw from '\(([^)]*)\)'), s.texture_raw)
       left join public.soil_depth_class d2 on d2.source_code = s.profile_class_raw
      where s.work_field_id = wf.work_field_id), '[]'::jsonb) as contours
 from public.work_field wf
 left join ranked d on d.work_field_id = wf.work_field_id and d.rn = 1
 left join public.soil_texture_class tc on tc.texture_class_id = wf.mechanical_composition_id
 left join public.soil_depth_class dc on dc.depth_class_id = wf.horizon_depth_class_id
-left join public.soil_texture_class dtc on dtc.source_code = d.texture_raw
+left join public.soil_texture_class dtc on dtc.source_code = coalesce(substring(d.texture_raw from '\(([^)]*)\)'), d.texture_raw)
 left join public.soil_depth_class ddc on ddc.source_code = d.profile_class_raw;
 comment on view public.v_work_field_soil is 'Почва по обработваемо поле: работни стойности, доминиращ контур (Пушкаров), смесено (< 80 %), ръчно коригирано, всички контури.';
 grant select on public.v_work_field_soil to authenticated;
