@@ -1,4 +1,4 @@
--- СУХА ПРОБА (ROLLBACK) на 20261202140000_variety_technology.sql
+-- СУХА ПРОБА (ROLLBACK) на migrations/20261202140000_variety_technology.sql
 -- Пуска се от корена на проекта:
 --   psql -P pager=off -v ON_ERROR_STOP=1 "$(cat supabase/.temp/pooler-url)" -f supabase/pending/20261202140000_variety_technology_dry.sql
 -- Нищо не се записва: всичко е в една транзакция с ROLLBACK накрая.
@@ -6,7 +6,7 @@
 \pset pager off
 begin;
 
-\ir 20261202140000_variety_technology.sql
+\ir ../migrations/20261202140000_variety_technology.sql
 
 \echo ''
 \echo '== 1. Сортове слънчоглед след еднократното попълване'

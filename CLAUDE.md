@@ -54,6 +54,7 @@ Crop Planner е уеб приложение за планиране на зем�
 - `20261125120000_seed_quality_offers.sql` (МХЗ и кълняемост в `variety` и `planting_seed`; `planting_seed.rate_kg_da_manual`; `v_seed_calc` с нови колони накрая – `need_t_base`, `packs_base`, `rate_kg_da_info` и др.; `supplier.is_own_production` с „Собствено производство“; оферти за семена – `offer.module = 'seed'`, `offer_line.variety_id`, `min_qty`, мерна единица `pack`; изглед `v_seed_price_selected`)
 - `20261125130000_seed_import_update.sql` (повторният импорт обновява реда в `planting_seed` – пази МХЗ, кълняемост, ръчна норма; партидата се маха само при смяна на сорта; `seed_import_item.new_updated_at` за отмяната; рапица във `v_seed_calc` – торби без МХЗ и без CEILING)
 - `20261130120000_crop_change_archive.sql` (приложена на 02.12.2026; `crop_change_event`, `plan_archive` – RLS четене по организация, запис само през тригери/RPC; тригери BEFORE DELETE на `planting_seed` / `fert_plan_line` / `planting_prz` → архив, причина от `app.archive_reason`, `'skip'` за смяна на сорт/импорт/отмяна; `needs_review` / `review_reason`; `fertilization_stage.keep_on_crop_change`; RPC `get_crop_change_impact`, `change_planting_crop`, `restore_from_archive`, `delete_plan_rows`, `org_users`; `purge_plan_archive()` при смяна на сезона; CNP се деактивира при смяна на културата)
+- `20261202140000_variety_technology.sql` (приложена на 02.12.2026; `variety.oil_type` Lin/HO и `herbicide_tech` CLP/CL/SX/CONV, `app.guess_variety_tech` + тригер при нов сорт, еднократно попълване на слънчогледа; `field_planting.planned_oil_type`; `apply_seed_import` / `undo_seed_import` с планираната технология; „СУБЕЛИО“ деактивиран)
 
 Типът за геометрия е `extensions.geometry`.
 
@@ -73,7 +74,7 @@ Crop Planner е уеб приложение за планиране на зем�
 
 Рекапитулацията (Сеитбооборот → Рекапитулация) смята ДЗЕС/ЕКОРОК в `web/src/lib/recap.ts`; тестовете са в `recap.test.ts` (`npm test` от `web/`). Старите `diversification_rule` / `v_diversification` не се ползват от екрана.
 
-Планиране семена (Планиране | Оферти | Рекапитулация): формулите са в `web/src/lib/seedcalc.ts` (МХЗ и кълняемост БЗС → партида → сорт; ръчна норма; нужда и с преразход; рапица в торби през кълняемостта, без МХЗ и без CEILING; липсващи данни – празно + червен маркер, никога 0), групирането и закръглянето на заявката – в `seedrecap.ts` (торби нагоре до цяла торба за Сорт × База, фирмата е само филтър), зареждането – в `seeddata.ts`; тестове в `seedcalc.test.ts`. Цените на семената са само от избраната оферта (`v_seed_price_selected`), без резервна най-ниска цена.
+Планиране семена (Планиране | Оферти | Рекапитулация): формулите са в `web/src/lib/seedcalc.ts` (МХЗ и кълняемост БЗС → партида → сорт; ръчна норма; нужда и с преразход; рапица в торби през кълняемостта, без МХЗ и без CEILING; липсващи данни – празно + червен маркер, никога 0), групирането и закръглянето на заявката – в `seedrecap.ts` (торби нагоре до цяла торба за Сорт × База, фирмата е само филтър), зареждането – в `seeddata.ts`; тестове в `seedcalc.test.ts`. Цените на семената са само от избраната оферта (`v_seed_price_selected`), без резервна най-ниска цена. Технологията на хибрида и планираната технология на БЗС са в `web/src/lib/seedtech.ts` (тестове в `seedtech.test.ts`); рекапитулацията подсумира Lin/HO по технологията на хибрида.
 
 ## Локална разработка
 
