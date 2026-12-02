@@ -1,4 +1,4 @@
--- СУХА ПРОБА (ROLLBACK) на pending/20261130120000_crop_change_archive.sql
+-- СУХА ПРОБА (ROLLBACK) на migrations/20261130120000_crop_change_archive.sql
 -- (миграцията е в pending/, докато няма „да, push“; тогава се мести в migrations/).
 -- Пуска се от корена на проекта:
 --   psql "$(cat supabase/.temp/pooler-url)" -f supabase/pending/20261130120000_crop_change_archive_dry.sql
@@ -8,7 +8,7 @@
 \pset pager off
 begin;
 
-\ir 20261130120000_crop_change_archive.sql
+\ir ../migrations/20261130120000_crop_change_archive.sql
 
 -- =====================================================================
 -- Тестови данни (като собственик на базата, без RLS). Идентификаторите са в настройки test.*
