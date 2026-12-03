@@ -2,39 +2,36 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
 import { fmtArea, fmtInt, cropColor, cropLabel } from '../lib/format'
 import { ColumnPicker, useHiddenCols } from '../lib/columns'
-import { MultiFilter, anyToken, splitMulti } from '../lib/multifilter'
+import { useTable } from '../lib/tablehead'
+import type { ColDef } from '../lib/tablefilter'
 import { calcRow, round1, type Crop, type Variety, type Batch, type SeedPrice, type Source } from '../lib/seedcalc'
 import { loadSeedData, loadSeasons, seedLine, type Planting, type PSeed, type Repro, type SeedLine } from '../lib/seeddata'
 import { bold, downloadXlsx, red, type Cell } from '../lib/xlsx'
 import { useConfirm } from '../lib/confirm'
 import SeedImport from './SeedImport'
-import { HERB_TECHS, OIL_TYPES, herbLabel, planMatchAll, sortForPlan, type Breeder } from '../lib/seedtech'
-import { parseNumFilter } from '../lib/colfilter'
+import { OIL_TYPES, herbLabel, planMatchAll, sortForPlan, type Breeder } from '../lib/seedtech'
 import { GROUP_MODES, buildGroups, isGroupMode, qtyText, totals as groupTotals, type Group, type GroupMode, type ItemQty, type Totals } from '../lib/seedgroup'
 
-// филтрите и групирането се помнят в браузъра на потребителя
+// търсенето, „Само без сорт“ и групирането се помнят в браузъра; филтрите и сортирането в колоните – в useTable('seeds')
 const VIEW_KEY = 'crop-planner.seeds.view.v1'
-type SavedView = { q: string; cropF: string; companyF: string; baseF: string; onlyEmpty: boolean; planF: string; oilF: string; herbF: string; breederF: string; group: GroupMode; colF: Record<string, string> }
+type SavedView = { q: string; onlyEmpty: boolean; group: GroupMode }
 function loadView(): Partial<SavedView> {
   try { const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}'); return v && typeof v === 'object' ? v : {} } catch { return {} }
 }
 const str = (x: unknown) => (typeof x === 'string' ? x : '')
-const strMap = (x: unknown): Record<string, string> =>
-  x && typeof x === 'object' ? Object.fromEntries(Object.entries(x as Record<string, unknown>).filter(([, v]) => typeof v === 'string' && v !== '')) as Record<string, string> : {}
-
-// филтър във всяка колона: избор от стойностите (select), текст (name) или числово условие (num: „>100“, „100-200“, „празно“)
-type ColKind = 'name' | 'select' | 'num'
-const COL_KIND: Record<string, ColKind> = {
-  name: 'name', company: 'select', base: 'select', crop: 'select', potential: 'select', variety: 'select', oil: 'select', herb: 'select',
-  breeder: 'select', repro: 'select', origin: 'select',
-  area: 'num', tkw: 'num', germ: 'num', gsm: 'num', seeds: 'num', rate: 'num', need: 'num', withov: 'num', price: 'num', value: 'num', eurda: 'num',
-}
 const POT_RANK: Record<string, number> = { 'лоша': 1, 'средна': 2, 'добра': 3, 'много добра': 4 }
 
-type LastImport = { import_id: string; created_at: string; rows_applied: number; file_name: string | null }
+// заглавията в таблицата (по-кратки от имената в избора на колони) и подсказките им
+const NUM_COLS = new Set(['area', 'tkw', 'germ', 'gsm', 'seeds', 'rate', 'need', 'withov', 'price', 'value', 'eurda'])
+const HEAD_LABEL: Record<string, string> = { base: 'База', oil: 'Масло', herb: 'Херб. техн.', germ: 'Кълн., %', gsm: 'Кълн./м²', seeds: 'Сем./м²', plan: 'План. техн.' }
+const HEAD_TITLE: Record<string, string> = {
+  plan: 'Планирана технология на БЗС (тип масло)', oil: 'Тип масло на назначения хибрид', herb: 'Хербицидна технология на назначения хибрид',
+  breeder: 'Селекционер на назначения хибрид (от сорта)', tkw: 'Маса на 1000 семена', gsm: 'Кълняеми семена/м² (норма за житни и рапица)',
+  seeds: 'Брой семена/м² = CEILING(кълняеми ÷ кълняемост)', need: 'Без преразход', withov: 'Нужда × (1 + преразход %) – от нея е заявката',
+  price: 'Избраната оферта за сорта и сезона', value: 'С преразход × цена',
+}
 
-// единствената избрана стойност на мултифилтъра (за обхвата на импорта)
-const one = (v: string) => { const t = splitMulti(v); return t.length === 1 ? t[0] : undefined }
+type LastImport = { import_id: string; created_at: string; rows_applied: number; file_name: string | null }
 
 // bg-BG: запетая за десетични, интервал за хиляди
 const nf = (d: number) => new Intl.NumberFormat('bg-BG', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -84,7 +81,7 @@ export default function SeedPlanning() {
   const vis = colPrefs.vis
   const pickerItems = [
     { key: 'company', label: 'Фирма' }, { key: 'base', label: 'Стопанска база' }, { key: 'crop', label: 'Култура' }, { key: 'area', label: 'Площ, дка' }, { key: 'potential', label: 'Потенциал' },
-    { key: 'variety', label: 'Сорт / хибрид' }, { key: 'oil', label: 'Масло (хибрид)' }, { key: 'herb', label: 'Херб. техн. (хибрид)' }, { key: 'breeder', label: 'Селекционер' }, { key: 'repro', label: 'Размножение' }, { key: 'origin', label: 'Произход' },
+    { key: 'plan', label: 'Планирана техн.' }, { key: 'variety', label: 'Сорт / хибрид' }, { key: 'oil', label: 'Масло (хибрид)' }, { key: 'herb', label: 'Херб. техн. (хибрид)' }, { key: 'breeder', label: 'Селекционер' }, { key: 'repro', label: 'Размножение' }, { key: 'origin', label: 'Произход' },
     { key: 'tkw', label: 'МХЗ, г' }, { key: 'germ', label: 'Кълняемост, %' }, { key: 'gsm', label: 'Кълняеми/м²' }, { key: 'seeds', label: 'Семена/м²' },
     { key: 'rate', label: 'Норма' }, { key: 'need', label: 'Нужда' }, { key: 'withov', label: 'С преразход' },
     { key: 'price', label: 'Цена' }, { key: 'value', label: 'Стойност EUR' }, { key: 'eurda', label: 'EUR/дка' },
@@ -105,22 +102,14 @@ export default function SeedPlanning() {
 
   const [saved] = useState(loadView)
   const [q, setQ] = useState(str(saved.q))
-  const [cropF, setCropF] = useState(str(saved.cropF))
-  const [companyF, setCompanyF] = useState(str(saved.companyF))
-  const [baseF, setBaseF] = useState(str(saved.baseF))
   const [onlyEmpty, setOnlyEmpty] = useState(saved.onlyEmpty === true)
-  const [planF, setPlanF] = useState(str(saved.planF))
-  const [oilF, setOilF] = useState(str(saved.oilF))
-  const [herbF, setHerbF] = useState(str(saved.herbF))
-  const [breederF, setBreederF] = useState(str(saved.breederF))
-  const [colF, setColF] = useState<Record<string, string>>(strMap(saved.colF))
   const [group, setGroup] = useState<GroupMode>(isGroupMode(saved.group) ? saved.group : 'none')
   const [closedG, setClosedG] = useState<Set<string>>(new Set())
   const [breeders, setBreeders] = useState<Breeder[]>([])
   useEffect(() => {
-    const v: SavedView = { q, cropF, companyF, baseF, onlyEmpty, planF, oilF, herbF, breederF, group, colF }
+    const v: SavedView = { q, onlyEmpty, group }
     try { localStorage.setItem(VIEW_KEY, JSON.stringify(v)) } catch { /* без localStorage */ }
-  }, [q, cropF, companyF, baseF, onlyEmpty, planF, oilF, herbF, breederF, group, colF])
+  }, [q, onlyEmpty, group])
   const [bulkPlan, setBulkPlan] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set())
 
@@ -211,89 +200,54 @@ export default function SeedPlanning() {
     [withRepro && b.reproduction_id != null ? reproById.get(b.reproduction_id) : null, originByBatch.get(b.batch_id),
       b.tkw_g ? `МХЗ ${fmtMaybe(b.tkw_g)} г` : null, b.germination_pct ? `кълняемост ${fmtMaybe(b.germination_pct)}%` : null].filter(Boolean).join(' · ') || 'без данни'
 
-  // стойности на БЗС по колона – за филтрите в колоните (както се виждат в таблицата)
-  const selVals = (p: Planting, k: string): string[] => {
-    const rows = seedsByPlanting.get(p.planting_id) ?? []
-    const vs = rows.map((r) => varById.get(r.variety_id))
-    switch (k) {
-      case 'company': return uniq([p.company_name])
-      case 'base': return uniq([p.farm_base_name])
-      case 'crop': return uniq([p.crop_name])
-      case 'potential': return uniq([p.potential_name])
-      case 'variety': return uniq(vs.map((v) => v?.name))
-      case 'oil': return uniq(vs.map((v) => v?.oil_type))
-      case 'herb': return uniq(vs.map((v) => herbLabel(v?.herbicide_tech)))
-      case 'breeder': return breedersOf(p)
-      case 'repro': return uniq(rows.map((r) => { const b = r.batch_id ? batchById.get(r.batch_id) : undefined; return b?.reproduction_id != null ? reproById.get(b.reproduction_id) : null }))
-      case 'origin': return uniq(rows.map((r) => r.seed_origin))
-      default: return []
+  // колоните: стойност за филтъра (както се вижда в таблицата) и за сортирането
+  const repro0 = (r: PSeed) => { const b = r.batch_id ? batchById.get(r.batch_id) : undefined; return b?.reproduction_id != null ? reproById.get(b.reproduction_id) : null }
+  const cols = useMemo<ColDef<Planting>[]>(() => {
+    const vsOf = (p: Planting) => (seedsByPlanting.get(p.planting_id) ?? []).map((r) => varById.get(r.variety_id))
+    const calc = (p: Planting) => {
+      const ls = linesByPlanting.get(p.planting_id)
+      return { ls, l0: ls?.[0], c: ls?.[0]?.calc, crop: cropById.get(p.crop_id), single: (ls?.length ?? 0) === 1, s: sumFor(ls) }
     }
-  }
-  const numVal = (p: Planting, k: string): number | null => {
-    const ls = linesByPlanting.get(p.planting_id)
-    const l0 = ls?.[0], c = l0?.calc
-    const crop = cropById.get(p.crop_id)
-    const single = (ls?.length ?? 0) === 1
-    const s = sumFor(ls)
-    switch (k) {
-      case 'area': return p.planted_area_da
-      case 'tkw': return c?.tkw ?? null
-      case 'germ': return c?.germ ?? null
-      case 'gsm': return l0 && crop?.seeding_method === 'solid' ? Number(l0.ps.target_rate) : null
-      case 'seeds': return single && c?.totalSeedsM2 != null ? c.totalSeedsM2 : null
-      case 'rate': return !l0 || !single ? null : crop?.order_unit === 'kg' ? (c?.kgDa ?? null) : crop?.seeding_method === 'solid' ? (c?.kgDaInfo ?? null) : Number(l0.ps.target_rate)
-      case 'need': return s?.need ?? null
-      case 'withov': return s?.withOverage ?? null
-      case 'price': return l0?.price?.price ?? null
-      case 'value': return s?.value ?? null
-      case 'eurda': return s?.value != null && (p.planted_area_da ?? 0) > 0 ? s.value / (p.planted_area_da as number) : null
-      default: return null
-    }
-  }
-  const colOpts = useMemo(() => {
-    const m: Record<string, string[]> = {}
-    for (const [k, kind] of Object.entries(COL_KIND)) {
-      if (kind !== 'select') continue
-      const set = new Set<string>()
-      for (const p of plantings) for (const v of selVals(p, k)) set.add(v)
-      m[k] = Array.from(set).sort((a, b) => (k === 'potential' ? (POT_RANK[a] ?? 9) - (POT_RANK[b] ?? 9) : a.localeCompare(b, 'bg')))
-    }
-    return m
+    const t = (key: string, label: string, get: ColDef<Planting>['get'], extra?: Partial<ColDef<Planting>>): ColDef<Planting> => ({ key, label, kind: 'text', get, ...extra })
+    const n = (key: string, label: string, get: (p: Planting) => number | null | undefined): ColDef<Planting> => ({ key, label, kind: 'num', get })
+    return [
+      t('name', 'Наименование', (p) => p.field_name),
+      t('company', 'Фирма', (p) => p.company_name),
+      t('base', 'Стопанска база', (p) => p.farm_base_name),
+      t('crop', 'Култура', (p) => p.crop_name, { fmt: cropLabel }),
+      n('area', 'Площ, дка', (p) => p.planted_area_da),
+      t('potential', 'Потенциал', (p) => p.potential_name, { order: (a, b) => (POT_RANK[a] ?? 9) - (POT_RANK[b] ?? 9), sortGet: (p) => (p.potential_name ? POT_RANK[p.potential_name] ?? 9 : null) }),
+      t('plan', 'Планирана техн.', (p) => p.planned_oil_type),
+      t('variety', 'Сорт / хибрид', (p) => vsOf(p).map((v) => v?.name)),
+      t('oil', 'Масло (хибрид)', (p) => vsOf(p).map((v) => v?.oil_type)),
+      t('herb', 'Херб. техн. (хибрид)', (p) => vsOf(p).map((v) => herbLabel(v?.herbicide_tech))),
+      t('breeder', 'Селекционер', (p) => breedersOf(p)),
+      t('repro', 'Размножение', (p) => (seedsByPlanting.get(p.planting_id) ?? []).map(repro0)),
+      t('origin', 'Произход', (p) => (seedsByPlanting.get(p.planting_id) ?? []).map((r) => r.seed_origin)),
+      n('tkw', 'МХЗ, г', (p) => calc(p).c?.tkw),
+      n('germ', 'Кълняемост, %', (p) => calc(p).c?.germ),
+      n('gsm', 'Кълняеми/м²', (p) => { const x = calc(p); return x.l0 && x.crop?.seeding_method === 'solid' ? Number(x.l0.ps.target_rate) : null }),
+      n('seeds', 'Семена/м²', (p) => { const x = calc(p); return x.single && x.c?.totalSeedsM2 != null ? x.c.totalSeedsM2 : null }),
+      n('rate', 'Норма', (p) => { const x = calc(p); return !x.l0 || !x.single ? null : x.crop?.order_unit === 'kg' ? x.c?.kgDa : x.crop?.seeding_method === 'solid' ? x.c?.kgDaInfo : Number(x.l0.ps.target_rate) }),
+      n('need', 'Нужда', (p) => calc(p).s?.need),
+      n('withov', 'С преразход', (p) => calc(p).s?.withOverage),
+      n('price', 'Цена', (p) => calc(p).l0?.price?.price),
+      n('value', 'Стойност EUR', (p) => calc(p).s?.value),
+      n('eurda', 'EUR/дка', (p) => { const v = calc(p).s?.value; return v != null && (p.planted_area_da ?? 0) > 0 ? v / (p.planted_area_da as number) : null }),
+    ]
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plantings, seedsByPlanting, varById, batchById, reproById, breederName])
-  const activeColF = Object.entries(colF).filter(([, v]) => v.trim() !== '')
+  }, [seedsByPlanting, varById, batchById, reproById, breederName, linesByPlanting, cropById])
 
-  const opts = useMemo(() => {
-    const u = (f: (p: Planting) => string | null) =>
-      Array.from(new Set(plantings.map(f).filter((x): x is string => !!x))).sort((a, b) => a.localeCompare(b, 'bg'))
-    return { crops: u((p) => p.crop_name), companies: u((p) => p.company_name), bases: u((p) => p.farm_base_name) }
-  }, [plantings])
-
-  const view = useMemo(() => {
+  // търсенето и „Само без сорт“ са преди филтрите в колоните
+  const pre = useMemo(() => {
     const n = q.trim().toLowerCase()
     return plantings.filter((p) => {
-      if (!anyToken(cropF, (t) => p.crop_name === t)) return false
-      if (!anyToken(companyF, (t) => p.company_name === t)) return false
-      if (!anyToken(baseF, (t) => p.farm_base_name === t)) return false
       if (onlyEmpty && (seedsByPlanting.get(p.planting_id)?.length ?? 0) > 0) return false
-      if (!anyToken(planF, (t) => (t === EMPTY ? !p.planned_oil_type : p.planned_oil_type === t))) return false
-      const vs = (seedsByPlanting.get(p.planting_id) ?? []).map((r) => varById.get(r.variety_id))
-      const oils = uniq(vs.map((v) => v?.oil_type)), herbs = uniq(vs.map((v) => v?.herbicide_tech))
-      if (!anyToken(oilF, (t) => (t === EMPTY ? oils.length === 0 : oils.includes(t)))) return false
-      if (!anyToken(herbF, (t) => (t === EMPTY ? herbs.length === 0 : herbs.includes(t)))) return false
-      const brs = breedersOf(p)
-      if (!anyToken(breederF, (t) => (t === EMPTY ? brs.length === 0 : brs.includes(t)))) return false
-      if (n && !p.field_name.toLowerCase().includes(n)) return false
-      for (const [k, v] of activeColF) {
-        const kind = COL_KIND[k]
-        if (kind === 'name') { if (!p.field_name.toLowerCase().includes(v.trim().toLowerCase())) return false }
-        else if (kind === 'select') { const vals = selVals(p, k); if (!anyToken(v, (t) => (t === EMPTY ? vals.length === 0 : vals.includes(t)))) return false }
-        else { const f = parseNumFilter(v); if (f && !f(numVal(p, k))) return false }
-      }
-      return true
+      return !n || p.field_name.toLowerCase().includes(n)
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plantings, q, cropF, companyF, baseF, onlyEmpty, seedsByPlanting, planF, oilF, herbF, breederF, varById, breederName, colF, linesByPlanting, batchById, reproById])
+  }, [plantings, q, onlyEmpty, seedsByPlanting])
+  const tbl = useTable('seeds', cols, pre, { hidden: colPrefs.hidden, search: { active: q.trim() !== '', clear: () => setQ('') }, extraActive: onlyEmpty, totalOverride: plantings.length })
+  const view = tbl.view
 
   // ---- избор ----
   const selected = plantings.filter((p) => sel.has(p.planting_id))
@@ -579,6 +533,7 @@ export default function SeedPlanning() {
                   {vis('crop') && (<td><span className="crop crop-main"><span className="dot" style={{ background: cropColor(p.crop_name) }} />{cropLabel(p.crop_name)}</span></td>)}
                   {vis('area') && (<td className="num">{fmtArea(p.planted_area_da)}</td>)}
                   {vis('potential') && (<td>{p.potential_name ?? <span className="empty">—</span>}</td>)}
+                  {vis('plan') && (<td>{p.planned_oil_type ?? <span className="empty">—</span>}</td>)}
                   {vis('variety') && (<td>{pm === 'mismatch' && <span className="chip warn" style={{ marginRight: 4 }} title={`Планирано ${p.planned_oil_type}, хибридът е ${oils.join(', ')}`}>не отговаря на плана ({p.planned_oil_type})</span>}{r0 ? <>{v0?.name ?? '—'}{r0.addon ? <span className="muted"> + {r0.addon}</span> : null}{rows.length > 1 && <> <span className="chip" title="Няколко сорта на това БЗС – редакцията в клетка е само за БЗС с един сорт">+{rows.length - 1}</span></>}</> : <span className="empty">—</span>}</td>)}
                   {vis('oil') && (<td>{oils.length ? oils.join(', ') : <span className="empty">—</span>}</td>)}
                   {vis('herb') && (<td>{herbs.length ? herbs.map((h) => herbLabel(h)).join(', ') : <span className="empty">—</span>}</td>)}
@@ -649,27 +604,6 @@ export default function SeedPlanning() {
         <label className="field grow">Търсене (име на БЗС)
           <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
-        <label className="field">Култура
-          <MultiFilter value={cropF} onChange={setCropF} ariaLabel="Култура" options={opts.crops.map((c) => ({ value: c, label: cropLabel(c) }))} />
-        </label>
-        <label className="field">Фирма
-          <MultiFilter value={companyF} onChange={setCompanyF} ariaLabel="Фирма" options={opts.companies.map((c) => ({ value: c, label: c }))} />
-        </label>
-        <label className="field">Стопанска база
-          <MultiFilter value={baseF} onChange={setBaseF} ariaLabel="Стопанска база" options={opts.bases.map((c) => ({ value: c, label: c }))} />
-        </label>
-        <label className="field">Планирана техн.
-          <MultiFilter value={planF} onChange={setPlanF} ariaLabel="Планирана технология" specials={[{ value: EMPTY, label: '— празно —' }]} options={OIL_TYPES.map((o) => ({ value: o, label: o }))} />
-        </label>
-        <label className="field">Масло (хибрид)
-          <MultiFilter value={oilF} onChange={setOilF} ariaLabel="Тип масло на хибрида" specials={[{ value: EMPTY, label: '— празно —' }]} options={OIL_TYPES.map((o) => ({ value: o, label: o }))} />
-        </label>
-        <label className="field">Херб. техн. (хибрид)
-          <MultiFilter value={herbF} onChange={setHerbF} ariaLabel="Хербицидна технология на хибрида" specials={[{ value: EMPTY, label: '— празно —' }]} options={HERB_TECHS.map((h) => ({ value: h, label: herbLabel(h) ?? h }))} />
-        </label>
-        <label className="field">Селекционер
-          <MultiFilter value={breederF} onChange={setBreederF} ariaLabel="Селекционер" specials={[{ value: EMPTY, label: '— празно —' }]} options={breeders.map((b) => ({ value: b.name, label: b.name }))} />
-        </label>
         <label className="field">Групирай по
           <select className="input" value={group} onChange={(e) => { setGroup(e.target.value as GroupMode); setClosedG(new Set()) }}>
             {GROUP_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
@@ -687,7 +621,7 @@ export default function SeedPlanning() {
       </div>
       {importOpen && (
         <SeedImport
-          defaults={{ crop: one(cropF), company: one(companyF), base: one(baseF) }}
+          defaults={{ crop: tbl.one('crop'), company: tbl.one('company'), base: tbl.one('base') }}
           onClose={() => setImportOpen(false)}
           onDone={(m) => { setImportOpen(false); setMsg(m); void load() }}
         />
@@ -778,33 +712,15 @@ export default function SeedPlanning() {
         </div>
       )}
 
+      {tbl.bar}
       <div className="card">
         <table className="grid">
           <thead>
             <tr>
               <th style={{ width: 36 }}><input type="checkbox" aria-label="Избери всички показани" checked={allShownSelected} onChange={toggleAll} /></th>
-              <th>Наименование<ColumnPicker items={pickerItems} hidden={colPrefs.hidden} onToggle={colPrefs.toggle} onShowAll={colPrefs.showAll} /></th>
-              {vis('company') && <th>Фирма</th>}{vis('base') && <th>База</th>}{vis('crop') && <th>Култура</th>}{vis('area') && <th className="num">Площ, дка</th>}{vis('potential') && <th>Потенциал</th>}
-              {vis('variety') && <th>Сорт / хибрид</th>}{vis('oil') && <th title="Тип масло на назначения хибрид">Масло</th>}{vis('herb') && <th title="Хербицидна технология на назначения хибрид">Херб. техн.</th>}{vis('breeder') && <th title="Селекционер на назначения хибрид (от сорта)">Селекционер</th>}{vis('repro') && <th>Размножение</th>}{vis('origin') && <th>Произход</th>}
-              {vis('tkw') && <th className="num" title="Маса на 1000 семена">МХЗ, г</th>}{vis('germ') && <th className="num">Кълн., %</th>}
-              {vis('gsm') && <th className="num" title="Кълняеми семена/м² (норма за житни и рапица)">Кълн./м²</th>}{vis('seeds') && <th className="num" title="Брой семена/м² = CEILING(кълняеми ÷ кълняемост)">Сем./м²</th>}
-              {vis('rate') && <th className="num">Норма</th>}
-              {vis('need') && <th className="num" title="Без преразход">Нужда</th>}{vis('withov') && <th className="num" title="Нужда × (1 + преразход %) – от нея е заявката">С преразход</th>}
-              {vis('price') && <th className="num" title="Избраната оферта за сорта и сезона">Цена</th>}{vis('value') && <th className="num" title="С преразход × цена">Стойност EUR</th>}{vis('eurda') && <th className="num">EUR/дка</th>}
-            </tr>
-            <tr className="filter-row">
-              <th>{activeColF.length > 0 && <button type="button" className="reset-btn" title="Изчисти филтрите в колоните" aria-label="Изчисти филтрите в колоните" onClick={() => setColF({})}>✕</button>}</th>
-              <th><input className="input fi" placeholder="Филтър" value={colF.name ?? ''} onChange={(e) => setColF({ ...colF, name: e.target.value })} aria-label="Филтър Наименование" /></th>
+              <th>{tbl.head('name')}<ColumnPicker items={pickerItems} hidden={colPrefs.hidden} onToggle={colPrefs.toggle} onShowAll={colPrefs.showAll} /></th>
               {pickerItems.filter((i) => vis(i.key)).map((i) => (
-                <th key={i.key} className={COL_KIND[i.key] === 'num' ? 'num' : ''}>
-                  {COL_KIND[i.key] === 'select'
-                    ? <MultiFilter value={colF[i.key] ?? ''} onChange={(v) => setColF({ ...colF, [i.key]: v })} ariaLabel={`Филтър ${i.label}`}
-                        specials={[{ value: EMPTY, label: '— празно —' }]}
-                        options={(colOpts[i.key] ?? []).map((v) => ({ value: v, label: i.key === 'crop' ? cropLabel(v) : v }))} />
-                    : <input className="input fi" placeholder=">0, 10-20" title="Число, >100, <50, 100-200, „празно“" value={colF[i.key] ?? ''}
-                        onChange={(e) => setColF({ ...colF, [i.key]: e.target.value })} aria-label={`Филтър ${i.label}`}
-                        style={colF[i.key] && !parseNumFilter(colF[i.key]) ? { borderColor: 'var(--danger, #c0392b)' } : undefined} />}
-                </th>
+                <th key={i.key} className={NUM_COLS.has(i.key) ? 'num' : undefined} title={HEAD_TITLE[i.key]}>{tbl.head(i.key, HEAD_LABEL[i.key] ?? i.label, HEAD_TITLE[i.key])}</th>
               ))}
             </tr>
           </thead>
