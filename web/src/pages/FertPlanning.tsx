@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { fmtArea, fmtInt, cropColor, cropLabel } from '../lib/format'
 import { ColumnPicker, useHiddenCols } from '../lib/columns'
-import { MultiFilter, anyToken } from '../lib/multifilter'
+import { useTable } from '../lib/tablehead'
+import type { ColDef } from '../lib/tablefilter'
 import { downloadXlsx } from '../lib/xlsx'
 import { REVIEW_ICON, ReviewBanner, ReviewOk, confirmReview } from '../lib/review'
 import { costFert, fmtEuro, loadPrices, priceText, type Price } from '../lib/prices'
@@ -110,9 +111,6 @@ export default function FertPlanning() {
   const [busy, setBusy] = useState(false)
 
   const [q, setQ] = useState('')
-  const [fSel, setFSel] = useState<Record<string, string>>({})
-  const [fArea, setFArea] = useState({ min: '', max: '' })
-  const [sort, setSort] = useState<{ key: string; dir: 1 | -1 }>({ key: 'field_name', dir: 1 })
   const [sel, setSel] = useState<Set<string>>(new Set())
   const lastIdx = useRef<number | null>(null)
 
@@ -184,62 +182,54 @@ export default function FertPlanning() {
     return m
   }, [linesByPlanting, prodById])
 
-  // ── филтри ──
-  const EMPTY = '__empty', ANY = '__any'
-  const opts = useMemo(() => {
-    const u = (f: (p: Planting) => string | null) =>
-      Array.from(new Set(plantings.map(f).filter((x): x is string => !!x))).sort((a, b) => a.localeCompare(b, 'bg'))
-    const byStage: Record<number, { id: string; name: string }[]> = {}
-    for (const s of stages) {
-      byStage[s.stage_id] = Array.from(new Set(lines.filter((l) => l.stage_id === s.stage_id).map((l) => l.product_id)))
-        .map((id) => ({ id, name: prodById.get(id)?.name ?? '' })).sort((a, b) => a.name.localeCompare(b.name, 'bg'))
+  // ── стойност ──
+  const lineQty = (l: Line) => l.rate_per_da * (l.treated_area_da ?? plantingById.get(l.planting_id)?.planted_area_da ?? 0)
+  const lineCost = (l: Line): number | null => {
+    const pr = prodById.get(l.product_id); if (!pr) return null
+    const qty = lineQty(l); const rho = rhoOf(pr)
+    const kg = pr.form === 'solid' ? qty : rho != null ? qty * rho : NaN
+    const c = costFert({ kg, t: kg / 1000, native: qty, liquid: pr.form === 'liquid' }, prices.get(l.product_id))
+    return c == null || !Number.isFinite(c) ? null : c
+  }
+  const costBy = useMemo(() => {
+    const m = new Map<string, { cost: number; missing: number }>()
+    for (const l of lines) {
+      const c = lineCost(l); const cur = m.get(l.planting_id) ?? { cost: 0, missing: 0 }
+      if (c == null) cur.missing += 1; else cur.cost += c
+      m.set(l.planting_id, cur)
     }
-    return { company: u((p) => p.company_name), base: u((p) => p.farm_base_name), crop: u((p) => p.crop_name), potential: u((p) => p.potential_name), byStage }
-  }, [plantings, stages, lines, prodById])
-
-  const view = useMemo(() => {
-    const n = q.trim().toLowerCase()
-    const list = plantings.filter((p) => {
+    return m
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines, prices, prodById, plantingById])
+  // ── филтър и сортиране по колони ──
+  const cols = useMemo<ColDef<Planting>[]>(() => {
+    const t = (key: string, label: string, get: ColDef<Planting>['get'], extra?: Partial<ColDef<Planting>>): ColDef<Planting> => ({ key, label, kind: 'text', get, ...extra })
+    const n = (key: string, label: string, get: (p: Planting) => number | null | undefined): ColDef<Planting> => ({ key, label, kind: 'num', get })
+    return [
+      t('name', 'Наименование', (p) => p.field_name),
+      t('company', 'Фирма', (p) => p.company_name),
+      t('base', 'Стопанска база', (p) => p.farm_base_name),
+      t('crop', 'Култура', (p) => p.crop_name, { fmt: cropLabel }),
+      n('area', 'Площ, дка', (p) => p.planted_area_da),
+      t('potential', 'Потенциал', (p) => p.potential_name),
+      ...stages.map((st) => t('s' + st.stage_id, st.name_bg, (p) => (linesByPlanting.get(p.planting_id) ?? []).filter((x) => x.stage_id === st.stage_id).map((x) => prodById.get(x.product_id)?.name ?? '?'))),
+      n('n', 'N, кг/дка', (p) => avByPlanting.get(p.planting_id)?.av.n),
+      n('p', 'P₂O₅, кг/дка', (p) => avByPlanting.get(p.planting_id)?.av.p),
+      n('k', 'K₂O, кг/дка', (p) => avByPlanting.get(p.planting_id)?.av.k),
+      n('cost', 'Стойност, евро', (p) => costBy.get(p.planting_id)?.cost),
+      n('costda', 'евро/дка', (p) => { const c = costBy.get(p.planting_id); const a = p.planted_area_da ?? 0; return c && a > 0 ? c.cost / a : null }),
+    ]
+  }, [stages, linesByPlanting, prodById, avByPlanting, costBy])
+  const pre = useMemo(() => {
+    const nq = q.trim().toLowerCase()
+    return plantings.filter((p) => {
       if (onlyReview && !(linesByPlanting.get(p.planting_id) ?? []).some((l) => l.needs_review)) return false
-      if (n && !p.field_name.toLowerCase().includes(n)) return false
-      const eq = (k: string, v: string | null) => anyToken(fSel[k], (t) => (t === EMPTY ? !v : v === t))
-      if (!eq('company', p.company_name) || !eq('base', p.farm_base_name) || !eq('crop', p.crop_name) || !eq('potential', p.potential_name)) return false
-      const a = p.planted_area_da ?? 0
-      if (fArea.min && a < Number(fArea.min.replace(',', '.'))) return false
-      if (fArea.max && a > Number(fArea.max.replace(',', '.'))) return false
-      for (const s of stages) {
-        const f = fSel['s' + s.stage_id]; if (!f) continue
-        const items = (linesByPlanting.get(p.planting_id) ?? []).filter((x) => x.stage_id === s.stage_id)
-        if (!anyToken(f, (t) => (t === EMPTY ? items.length === 0 : t === ANY ? items.length > 0 : items.some((x) => x.product_id === t)))) return false
-      }
-      return true
+      return !nq || p.field_name.toLowerCase().includes(nq)
     })
-    const { key, dir } = sort
-    const val = (p: Planting): string | number => {
-      switch (key) {
-        case 'company': return p.company_name ?? ''
-        case 'base': return p.farm_base_name ?? ''
-        case 'crop': return p.crop_name
-        case 'area': return p.planted_area_da ?? 0
-        case 'potential': return p.potential_name ?? ''
-        case 'n': return avByPlanting.get(p.planting_id)?.av.n ?? 0
-        case 'p': return avByPlanting.get(p.planting_id)?.av.p ?? 0
-        case 'k': return avByPlanting.get(p.planting_id)?.av.k ?? 0
-        default: return p.field_name
-      }
-    }
-    list.sort((a, b) => {
-      const x = val(a), y = val(b)
-      return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'bg')) * dir
-    })
-    return list
-  }, [plantings, q, fSel, fArea, sort, stages, linesByPlanting, avByPlanting, onlyReview])
-
-  const activeFilters = (q ? 1 : 0) + Object.values(fSel).filter(Boolean).length + (fArea.min || fArea.max ? 1 : 0)
-  const clearFilters = () => { setQ(''); setFSel({}); setFArea({ min: '', max: '' }) }
-  const setF = (k: string, v: string) => setFSel((s) => ({ ...s, [k]: v }))
-  const toggleSort = (key: string) => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: 1 }))
-  const arrow = (key: string) => (sort.key === key ? (sort.dir === 1 ? '▲' : '▼') : '')
+  }, [plantings, q, linesByPlanting, onlyReview])
+  const hiddenCols = useMemo(() => { const h = new Set(colPrefs.hidden); if (!pricesOk) { h.add('cost'); h.add('costda') } return h }, [colPrefs.hidden, pricesOk])
+  const tbl = useTable('fert', cols, pre, { hidden: hiddenCols, search: { active: q.trim() !== '', clear: () => setQ('') }, extraActive: onlyReview, totalOverride: plantings.length })
+  const view = tbl.view
 
   // ── избор ──
   const selected = useMemo(() => plantings.filter((p) => sel.has(p.planting_id)), [plantings, sel])
@@ -393,25 +383,6 @@ export default function FertPlanning() {
       (prodById.get(a.product_id)?.name ?? '').localeCompare(prodById.get(b.product_id)?.name ?? '', 'bg'))
   }, [view, lines, stages, prodById, plantingById])
 
-  // ── стойност ──
-  const lineQty = (l: Line) => l.rate_per_da * (l.treated_area_da ?? plantingById.get(l.planting_id)?.planted_area_da ?? 0)
-  const lineCost = (l: Line): number | null => {
-    const pr = prodById.get(l.product_id); if (!pr) return null
-    const qty = lineQty(l); const rho = rhoOf(pr)
-    const kg = pr.form === 'solid' ? qty : rho != null ? qty * rho : NaN
-    const c = costFert({ kg, t: kg / 1000, native: qty, liquid: pr.form === 'liquid' }, prices.get(l.product_id))
-    return c == null || !Number.isFinite(c) ? null : c
-  }
-  const costBy = useMemo(() => {
-    const m = new Map<string, { cost: number; missing: number }>()
-    for (const l of lines) {
-      const c = lineCost(l); const cur = m.get(l.planting_id) ?? { cost: 0, missing: 0 }
-      if (c == null) cur.missing += 1; else cur.cost += c
-      m.set(l.planting_id, cur)
-    }
-    return m
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, prices, prodById, plantingById])
   const totalCost = useMemo(() => {
     let cost = 0, missing = 0
     for (const p of view) { const c = costBy.get(p.planting_id); if (c) { cost += c.cost; missing += c.missing } }
@@ -419,11 +390,10 @@ export default function FertPlanning() {
   }, [view, costBy])
 
   function exportXlsx() {
-    const ids = new Set(view.map((p) => p.planting_id))
+    // само филтрираните БЗС, в текущото сортиране
     const rows: (string | number | null)[][] = []
-    for (const l of lines) {
-      if (!ids.has(l.planting_id)) continue
-      const p = plantingById.get(l.planting_id); const pr = prodById.get(l.product_id); if (!p || !pr) continue
+    for (const p of view) for (const l of linesByPlanting.get(p.planting_id) ?? []) {
+      const pr = prodById.get(l.product_id); if (!pr) continue
       const qty = lineQty(l); const rho = rhoOf(pr); const price = prices.get(l.product_id); const c = lineCost(l)
       rows.push([p.field_name, p.company_name, p.farm_base_name, p.crop_name, p.planted_area_da, stages.find((x) => x.stage_id === l.stage_id)?.name_bg ?? '', pr.name, l.rate_per_da, UNIT_LABEL[l.unit],
         l.treated_area_da ?? p.planted_area_da, Math.round(qty * 100) / 100, pr.form === 'liquid' ? 'л' : 'кг', rho != null ? Math.round((qty * rho) / 10) / 100 : null,
@@ -478,7 +448,6 @@ export default function FertPlanning() {
         <label className="field grow">Търсене (име на БЗС)
           <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
-        <button className="btn outline" onClick={clearFilters} disabled={activeFilters === 0}>Изчисти филтрите{activeFilters ? ` (${activeFilters})` : ''}</button>
         <button className="btn outline" onClick={exportXlsx} disabled={lines.length === 0}>Експорт в Excel{pricesOk ? ' (с разходи)' : ''}</button>
       </div>
 
@@ -494,53 +463,16 @@ export default function FertPlanning() {
         </div>
       )}
 
+      {tbl.bar}
       <div className="card">
         <table className="grid" style={{ minWidth: 1500 + stages.length * 190 }}>
           <thead>
             <tr>
               <th style={{ width: 36 }}><input type="checkbox" aria-label="Избери всички показани" checked={allShownSelected} onChange={toggleAll} /></th>
-              <th><button onClick={() => toggleSort('field_name')}>Наименование {arrow('field_name')}</button><ColumnPicker items={pickerItems} hidden={colPrefs.hidden} onToggle={colPrefs.toggle} onShowAll={colPrefs.showAll} /></th>
-              {vis('company') && (<th><button onClick={() => toggleSort('company')}>Фирма {arrow('company')}</button></th>)}
-              {vis('base') && (<th><button onClick={() => toggleSort('base')}>Стопанска база {arrow('base')}</button></th>)}
-              {vis('crop') && (<th><button onClick={() => toggleSort('crop')}>Култура {arrow('crop')}</button></th>)}
-              {vis('area') && (<th className="num"><button onClick={() => toggleSort('area')}>Площ, дка {arrow('area')}</button></th>)}
-              {vis('potential') && (<th><button onClick={() => toggleSort('potential')}>Потенциал {arrow('potential')}</button></th>)}
-              {stages.filter((s) => vis('s' + s.stage_id)).map((s) => <th key={s.stage_id}>{s.name_bg}</th>)}
-              {vis('n') && (<th className="num"><button onClick={() => toggleSort('n')}>N, кг/дка {arrow('n')}</button></th>)}
-              {vis('p') && (<th className="num"><button onClick={() => toggleSort('p')}>P₂O₅, кг/дка {arrow('p')}</button></th>)}
-              {vis('k') && (<th className="num"><button onClick={() => toggleSort('k')}>K₂O, кг/дка {arrow('k')}</button></th>)}
-              {pricesOk && vis('cost') && <th className="num">Стойност, евро</th>}
-              {pricesOk && vis('costda') && <th className="num">евро/дка</th>}
-            </tr>
-            <tr className="filter-row">
-              <th />
-              <th><input className="input fi" placeholder="Филтър" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Филтър Наименование" /></th>
-              {(['company', 'base', 'crop'] as const).filter((k) => vis(k)).map((k) => (
-                <th key={k}>
-                  <MultiFilter value={fSel[k] ?? ''} onChange={(v) => setF(k, v)} ariaLabel={`Филтър ${k}`} specials={[{ value: EMPTY, label: '— празно —' }]}
-                    options={opts[k].map((v) => ({ value: v, label: k === 'crop' ? cropLabel(v) : v }))} />
-                </th>
+              <th>{tbl.head('name')}<ColumnPicker items={pickerItems} hidden={colPrefs.hidden} onToggle={colPrefs.toggle} onShowAll={colPrefs.showAll} /></th>
+              {pickerItems.filter((i) => vis(i.key)).map((i) => (
+                <th key={i.key} className={['area', 'n', 'p', 'k', 'cost', 'costda'].includes(i.key) ? 'num' : undefined}>{tbl.head(i.key, i.label)}</th>
               ))}
-              {vis('area') && <th className="num">
-                <span className="range">
-                  <input className="input fi" inputMode="decimal" placeholder="от" value={fArea.min} onChange={(e) => setFArea({ ...fArea, min: e.target.value })} aria-label="Площ от" />
-                  <input className="input fi" inputMode="decimal" placeholder="до" value={fArea.max} onChange={(e) => setFArea({ ...fArea, max: e.target.value })} aria-label="Площ до" />
-                </span>
-              </th>}
-              {vis('potential') && <th>
-                <MultiFilter value={fSel.potential ?? ''} onChange={(v) => setF('potential', v)} ariaLabel="Филтър потенциал" specials={[{ value: EMPTY, label: '— празно —' }]}
-                  options={opts.potential.map((v) => ({ value: v, label: v }))} />
-              </th>}
-              {stages.filter((s) => vis('s' + s.stage_id)).map((s) => (
-                <th key={s.stage_id}>
-                  <MultiFilter wide value={fSel['s' + s.stage_id] ?? ''} onChange={(v) => setF('s' + s.stage_id, v)} ariaLabel={`Филтър ${s.name_bg}`}
-                    specials={[{ value: EMPTY, label: '— няма —' }, { value: ANY, label: '— има —' }]}
-                    options={(opts.byStage[s.stage_id] ?? []).map((o) => ({ value: o.id, label: o.name }))} />
-                </th>
-              ))}
-              {vis('n') && <th />}{vis('p') && <th />}{vis('k') && <th />}
-              {pricesOk && vis('cost') && <th />}
-              {pricesOk && vis('costda') && <th />}
             </tr>
           </thead>
           <tbody>
