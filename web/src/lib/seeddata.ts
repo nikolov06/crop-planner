@@ -12,6 +12,8 @@ export type Planting = {
   crop_id: string
   crop_name: string
   planted_area_da: number | null
+  /** потенциал на БЗС за сезона (лоша … много добра) – от v_planting_context */
+  potential_name?: string | null
   /** планирана технология на БЗС (Lin | HO) – от field_planting */
   planned_oil_type?: string | null
 }
@@ -63,7 +65,7 @@ export async function loadSeedData(seasonId: number) {
   const withSeeding = new Set(crops.map((c) => c.crop_id))
   const plantings = (await fetchAll<Planting>((f, t) =>
     supabase.from('v_planting_context')
-      .select('planting_id,organization_id,field_name,company_name,farm_base_name,crop_id,crop_name,planted_area_da')
+      .select('planting_id,organization_id,field_name,company_name,farm_base_name,crop_id,crop_name,planted_area_da,potential_name')
       .eq('season_id', seasonId).eq('role', 'main').order('field_name').order('planting_id').range(f, t)))
     .filter((p) => withSeeding.has(p.crop_id))
   const planned = await loadPlannedTech()
