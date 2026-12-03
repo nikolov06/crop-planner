@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { cropLabel } from '../lib/format'
 import { useTable } from '../lib/tablehead'
-import type { ColDef } from '../lib/tablefilter'
+import { EMPTY as EMPTY_V, isActive, type ColDef, type TableState } from '../lib/tablefilter'
 import { type Crop, type SeedPrice } from '../lib/seedcalc'
 import { loadSeasons, loadSeedData, rateForAvg, rateUnitOf, seedLine, type Planting, type Season, type SeedLine } from '../lib/seeddata'
 import { RECAP_GROUPS, breederTotals, buildSeedRecap, buildSeedRecapByBreeder, cropTotals, oilSubtotals, orderLines, type BreederTotal, type Qty, type RecapGroup, type RecapInput, type RecapNode } from '../lib/seedrecap'
@@ -93,9 +93,22 @@ export default function SeedRecap() {
     need: r.line.need, withOverage: r.line.withOverage, missingWhat: r.line.calc.missingWhat,
     oil: r.oil, herb: r.herb, planned: r.p.planned_oil_type ?? null, breeder: r.breeder,
   })), [rows])
-  // филтрите само скриват цели редове Сорт × База: закръглянето до торба не се променя, групите сумират видимите
-  const fullTree = useMemo(() => buildSeedRecap(allInputs, prices), [allInputs, prices])
-  const leaves = useMemo<Leaf[]>(() => fullTree.children.flatMap((b) => b.children.flatMap((c) => c.children.map((v) => ({ base: b.label, crop: c.label, v })))), [fullTree])
+  // филтър по фирма: стеснява БЗС-тата – торбите се смятат и закръглят нагоре само за БЗС на избраните фирми.
+  // Другите филтри (база, култура, сорт, селекционер, масло, технология, числата) са на ниво ред Сорт × База.
+  const byCompanyF = (st: TableState) => {
+    const f = st.filters.company
+    if (!isActive(f) || !f.vals) return (_c: string) => true
+    const want = new Set(f.vals)
+    return (c: string) => want.has(c.trim() === '' ? EMPTY_V : c)
+  }
+  const leavesOf = (ins: RecapInput[]): Leaf[] => buildSeedRecap(ins, prices).children.flatMap((b) => b.children.flatMap((c) => c.children.map((v) => ({ base: b.label, crop: c.label, v }))))
+  const leavesAll = useMemo(() => leavesOf(allInputs), [allInputs, prices]) // eslint-disable-line react-hooks/exhaustive-deps
+  const leavesFor = useCallback((st: TableState) => {
+    const ok = byCompanyF(st)
+    const ins = allInputs.filter((i) => ok(i.company))
+    return ins.length === allInputs.length ? leavesAll : leavesOf(ins)
+  }, [allInputs, leavesAll]) // eslint-disable-line react-hooks/exhaustive-deps
+  const optionLeaves = useCallback((key: string, st: TableState) => (key === 'company' ? leavesAll : leavesFor(st)), [leavesAll, leavesFor])
   const cols = useMemo<ColDef<Leaf>[]>(() => {
     const q = (f: (v: RecapNode) => Qty) => (l: Leaf) => (l.v.noQty ? null : l.v.unit === 'packs' ? f(l.v).packs : f(l.v).t)
     return [
@@ -118,10 +131,11 @@ export default function SeedRecap() {
       { key: 'perda', label: 'EUR/дка', kind: 'num', get: (l) => (l.v.value != null && l.v.area > 0 && !l.v.priceMissing ? l.v.value / l.v.area : null) },
     ]
   }, [])
-  const tbl = useTable('seedrecap', cols, leaves)
+  const tbl = useTable('seedrecap', cols, leavesFor, { optionRows: optionLeaves })
   const visible = useMemo(() => new Set(tbl.view.map((l) => visKey(l.base, l.v.key))), [tbl.view])
-  const inputs = useMemo(() => allInputs.filter((i) => visible.has(visKey(i.base, i.varietyId))), [allInputs, visible])
-  const filtered = useMemo(() => rows.filter((r) => visible.has(visKey(r.p.farm_base_name ?? '— без база', r.line.ps.variety_id))), [rows, visible])
+  const companyOk = useMemo(() => byCompanyF(tbl.state), [tbl.state]) // eslint-disable-line react-hooks/exhaustive-deps
+  const inputs = useMemo(() => allInputs.filter((i) => companyOk(i.company) && visible.has(visKey(i.base, i.varietyId))), [allInputs, visible, companyOk])
+  const filtered = useMemo(() => rows.filter((r) => companyOk(r.p.company_name ?? '—') && visible.has(visKey(r.p.farm_base_name ?? '— без база', r.line.ps.variety_id))), [rows, visible, companyOk])
   const tree = useMemo(() => buildSeedRecap(inputs, prices), [inputs, prices])
   const byBreeder = useMemo(() => breederTotals(tree), [tree])
   // сортиране на ниво сорт: групите (база, култура, селекционер) остават по азбуката, сортовете в тях – по избраната колона
@@ -342,7 +356,7 @@ export default function SeedRecap() {
             {!loading && tree.children.length === 0 && <tr><td colSpan={15} className="empty">Няма назначени семена по тези филтри.</td></tr>}
             {tree.children.length > 0 && (
               <tr className="lvl-total">
-                <td>{tbl.active ? 'ОБЩО (видими)' : 'ОБЩО'}{tree.missingQty > 0 && <Missing n={tree.missingQty} total={tree.n} what={tree.missingWhat} />}</td><td /><td /><td /><td /><td className="num">{tree.n}</td><td className="num">{fmtN(tree.area, 0)}</td><td />
+                <td>{tbl.active ? 'ОБЩО (филтрирано)' : 'ОБЩО'}{tree.missingQty > 0 && <Missing n={tree.missingQty} total={tree.n} what={tree.missingWhat} />}</td><td /><td /><td /><td /><td className="num">{tree.n}</td><td className="num">{fmtN(tree.area, 0)}</td><td />
                 <td className="num"><QtyText q={tree.need} packsDigits={1} /></td>
                 <td className="num"><QtyText q={tree.withOverage} packsDigits={1} /></td>
                 <td className="num"><QtyText q={tree.order} packsDigits={0} /></td>
@@ -356,7 +370,7 @@ export default function SeedRecap() {
         Заявката е по база: торбите на БЗС (с 1 знак, с преразход) се сумират и закръглят нагоре за Сорт × База; по-горните суми са от закръглените.
         Тоновете се сумират с 2 знака. Стойността е „За заявка“ × цената на избраната оферта (кг ↔ т се превръща; торба ↔ маса – не).
         „Общо Lin / HO“ е по типа масло на хибрида (какво реално ще се засее), не по планираната технология.
-        Филтрите и сортирането са по редовете Сорт × База: скриват цели редове, без да променят закръглянето; сумите са на видимите.
+        Филтърът по фирма смята торбите само за БЗС на избраните фирми (закръгляне след филтъра); другите филтри и сортирането са по редовете Сорт × База. Сумите следват филтрите.
       </div>
 
       {byBreeder.length > 0 && (

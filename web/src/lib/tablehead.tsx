@@ -28,8 +28,11 @@ export type Table<R> = {
   one: (key: string) => string | undefined
 }
 
-export function useTable<R>(screen: string, cols: ColDef<R>[], rows: R[], opts?: {
+/** rows може да зависи от филтрите (филтър по измерение, който стеснява сборовете – напр. култура в рекапитулация) */
+export function useTable<R>(screen: string, cols: ColDef<R>[], rowsIn: R[] | ((st: TableState) => R[]), opts?: {
   hidden?: Set<string>
+  /** редовете за списъка в менюто на колона, когато rows зависи от филтрите (без филтъра на самата колона) */
+  optionRows?: (key: string, st: TableState) => R[]
   /** търсенето над таблицата: брои се като филтър и се чисти с „Изчисти всички филтри“ */
   search?: { active: boolean; clear: () => void }
   /** друг филтър извън колоните (напр. „Само без сорт“): само брои за „Филтрирани“ */
@@ -47,6 +50,7 @@ export function useTable<R>(screen: string, cols: ColDef<R>[], rows: R[], opts?:
   const setState = (f: (s: TableState) => TableState) => setBox((b) => ({ screen: b.screen, st: f(b.st) }))
   useEffect(() => { if (box.screen === screen) { try { localStorage.setItem(KEY(screen), JSON.stringify(box.st)) } catch { /* без запомняне */ } } }, [screen, box])
   const hidden = opts?.hidden
+  const rows = useMemo(() => (typeof rowsIn === 'function' ? rowsIn(state) : rowsIn), [rowsIn, state])
   const view = useMemo(() => applyTable(rows, cols, state, hidden), [rows, cols, state, hidden])
   const colActive = cols.some((c) => !hidden?.has(c.key) && isActive(state.filters[c.key]))
   const active = colActive || !!opts?.search?.active || !!opts?.extraActive
@@ -65,7 +69,7 @@ export function useTable<R>(screen: string, cols: ColDef<R>[], rows: R[], opts?:
     return (
       <ColHead col={col} label={label ?? col.label} title={title} sort={state.sort?.key === key ? state.sort.dir : null}
         filter={state.filters[key]} onSort={(d) => setSort(d ? { key, dir: d } : null)} onCycle={() => setSort(cycleSort(state.sort, key))}
-        onFilter={(f) => setFilter(key, f)} getOptions={() => valueCounts(filterRows(rows, cols.filter((c) => !hidden?.has(c.key)), state.filters, key), col)} />
+        onFilter={(f) => setFilter(key, f)} getOptions={() => valueCounts(filterRows(opts?.optionRows ? opts.optionRows(key, state) : rows, cols.filter((c) => !hidden?.has(c.key)), state.filters, key), col)} />
     )
   }
   const bar = (

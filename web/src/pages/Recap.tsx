@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { fmtArea, cropLabel } from '../lib/format'
 import { downloadXlsx } from '../lib/xlsx'
 import { useTable } from '../lib/tablehead'
-import { cmpText, type ColDef } from '../lib/tablefilter'
+import { EMPTY, cmpText, isActive, type ColDef, type TableState } from '../lib/tablefilter'
 import { fmtEuro, priceText, unitLabel, type Unit } from '../lib/prices'
 
 // Рекапитулация на количества и стойност за ПРЗ или торове по сезон: по продукт, култура, стопанска база и етап.
@@ -95,12 +95,11 @@ export default function Recap({ module }: { module: Module }) {
     return () => { off = true }
   }, [seasonId, isPrz])
 
-  const view = rows
-
-  const groups = useMemo(() => {
+  const labelOf = (r: Row) => (group === 'product' ? r.product : group === 'crop' ? r.crop : group === 'base' ? r.base : r.stage)
+  const build = (rs: Row[]): G[] => {
     const m = new Map<string, G>()
-    for (const r of view) {
-      const label = group === 'product' ? r.product : group === 'crop' ? r.crop : group === 'base' ? r.base : r.stage
+    for (const r of rs) {
+      const label = labelOf(r)
       const g = m.get(label) ?? { label, plantings: new Set(), area: 0, qty: new Map(), tons: 0, hasTons: false, cost: 0, missing: 0, stages: new Set(), crops: new Set(), bases: new Set(), price: '', supplier: '' }
       g.plantings.add(r.planting_id); g.area += r.area
       g.qty.set(r.qtyUnit, (g.qty.get(r.qtyUnit) ?? 0) + r.qty)
@@ -111,22 +110,25 @@ export default function Recap({ module }: { module: Module }) {
       m.set(label, g)
     }
     return Array.from(m.values()).sort((a, b) => b.cost - a.cost || a.label.localeCompare(b.label, 'bg'))
-  }, [view, group])
+  }
 
-  const total = useMemo(() => {
-    let cost = 0, area = 0, missing = 0
-    const best = new Map<string, number>()
-    const prodsAll = new Set<string>(), prodsPriced = new Set<string>()
-    for (const r of view) {
-      if (r.cost == null) missing += 1; else cost += r.cost
-      best.set(r.planting_id, Math.max(best.get(r.planting_id) ?? 0, r.area))
-      prodsAll.add(r.productId); if (r.price != null) prodsPriced.add(r.productId)
-    }
-    for (const v of best.values()) area += v
-    return { cost, area, missing, prodsAll: prodsAll.size, prodsPriced: prodsPriced.size }
-  }, [view])
-  // филтрите по колони само скриват групи; „Общо“ е на видимите; плочките горе са за всичко
+  // филтрите по измерение (култура, база, етап) стесняват сборовете – смята се само за избраните;
+  // другите филтри (количество, стойност, доставчик…) само скриват групи. „Общо“ и плочките горе следват филтрите.
   const showCrops = group !== 'crop', showBases = group !== 'base'
+  const dims = useMemo(() => [
+    { key: group === 'crop' ? 'label' : 'crops', get: (r: Row) => r.crop },
+    { key: group === 'base' ? 'label' : 'bases', get: (r: Row) => r.base },
+    ...(group === 'product' || group === 'stage' ? [{ key: group === 'stage' ? 'label' : 'stages', get: (r: Row) => r.stage }] : []),
+  ], [group])
+  const narrow = (st: TableState, except?: string) => rows.filter((r) => dims.every((d) => {
+    const f = st.filters[d.key]
+    if (d.key === except || !isActive(f) || !f.vals) return true
+    const v = d.get(r).trim()
+    return f.vals.includes(v === '' ? EMPTY : v)
+  }))
+  const groupsOf = useCallback((st: TableState) => build(narrow(st)), [rows, dims, group]) // eslint-disable-line react-hooks/exhaustive-deps
+  const optionRows = useCallback((key: string, st: TableState) => build(narrow(st, key)), [rows, dims, group]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const groupName = GROUPS.find((g) => g.key === group)?.label.replace('По ', '').replace(/^./, (c) => c.toUpperCase()) ?? ''
   const cols = useMemo<ColDef<G>[]>(() => [
     { key: 'label', label: groupName, kind: 'text', get: (g) => g.label, ...(group === 'crop' ? { fmt: cropLabel } : {}) },
@@ -143,12 +145,30 @@ export default function Recap({ module }: { module: Module }) {
   const hidden = useMemo(() => new Set([
     ...(group !== 'product' ? ['stages', 'supplier', 'tons'] : []), ...(isPrz ? ['tons'] : []), ...(showCrops ? [] : ['crops']), ...(showBases ? [] : ['bases']),
   ]), [group, isPrz, showCrops, showBases])
-  const tbl = useTable(`recap.${module}.${group}`, cols, groups, { hidden })
+  const tbl = useTable(`recap.${module}.${group}`, cols, groupsOf, { hidden, optionRows })
   const shownGroups = tbl.view
   const visCost = shownGroups.reduce((a, g) => a + g.cost, 0)
   const visMissing = shownGroups.reduce((a, g) => a + g.missing, 0)
-  const totalLabel = tbl.active ? 'Общо (видими)' : 'Общо'
-  const maxCost = groups.reduce((a, g) => Math.max(a, g.cost), 0)
+  const totalLabel = tbl.active ? 'Общо (филтрирано)' : 'Общо'
+  const maxCost = shownGroups.reduce((a, g) => Math.max(a, g.cost), 0)
+  // редовете зад видимите групи – за плочките горе
+  const view = useMemo(() => {
+    const vis = new Set(shownGroups.map((g) => g.label))
+    return narrow(tbl.state).filter((r) => vis.has(labelOf(r)))
+  }, [shownGroups, tbl.state, rows, dims]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const total = useMemo(() => {
+    let cost = 0, area = 0, missing = 0
+    const best = new Map<string, number>()
+    const prodsAll = new Set<string>(), prodsPriced = new Set<string>()
+    for (const r of view) {
+      if (r.cost == null) missing += 1; else cost += r.cost
+      best.set(r.planting_id, Math.max(best.get(r.planting_id) ?? 0, r.area))
+      prodsAll.add(r.productId); if (r.price != null) prodsPriced.add(r.productId)
+    }
+    for (const v of best.values()) area += v
+    return { cost, area, missing, prodsAll: prodsAll.size, prodsPriced: prodsPriced.size }
+  }, [view])
   const seasonLabel = seasons.find((s) => s.season_id === seasonId)?.label ?? ''
   const qtyText = (g: { qty: Map<string, number> }) => Array.from(g.qty.entries()).map(([u, v]) => `${n2(v)} ${u}`).join(' + ')
 
@@ -221,8 +241,8 @@ export default function Recap({ module }: { module: Module }) {
                 <td><div style={{ height: 10, background: 'var(--line, #eceee9)', borderRadius: 99, overflow: 'hidden', minWidth: 100 }}><div style={{ height: '100%', width: `${maxCost > 0 ? Math.max(2, Math.round((g.cost / maxCost) * 100)) : 0}%`, background: 'var(--accent, #2f5d48)' }} /></div></td>
               </tr>
             ))}
-            {!loading && groups.length === 0 && <tr><td colSpan={11} className="empty">Още няма назначени {isPrz ? 'ПРЗ' : 'торове'} за този сезон.</td></tr>}
-            {groups.length > 0 && shownGroups.length === 0 && <tr><td colSpan={11} className="empty">Няма редове по избраните филтри.</td></tr>}
+            {!loading && rows.length === 0 && <tr><td colSpan={11} className="empty">Още няма назначени {isPrz ? 'ПРЗ' : 'торове'} за този сезон.</td></tr>}
+            {rows.length > 0 && shownGroups.length === 0 && <tr><td colSpan={11} className="empty">Няма редове по избраните филтри.</td></tr>}
             {shownGroups.length > 0 && (
               <tr style={{ fontWeight: 700 }}>
                 <td colSpan={1 + (group === 'product' ? 1 : 0) + (showCrops ? 1 : 0) + (showBases ? 1 : 0)}>{totalLabel}</td><td className="num" />
