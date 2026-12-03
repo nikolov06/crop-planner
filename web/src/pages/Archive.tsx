@@ -3,10 +3,12 @@ import { supabase } from '../lib/supabase'
 import { cropColor, cropLabel, fmtArea } from '../lib/format'
 import { useConfirm } from '../lib/confirm'
 import { downloadXlsx } from '../lib/xlsx'
-import { MODULE_LABEL, PLAN_MODULES } from '../lib/cropchange'
+import { useTable } from '../lib/tablehead'
+import type { ColDef } from '../lib/tablefilter'
+import { MODULE_LABEL } from '../lib/cropchange'
 import {
   FIELD_LABEL, REASON_LABEL, fmtDateTime, localDay, planValues, restoreState,
-  type ArchiveReason, type ArchiveRow,
+  type ArchiveRow,
 } from '../lib/archive'
 
 // Архив на премахнатите планирани редове (семена, торове, ПРЗ) – само текущият сезон.
@@ -42,7 +44,9 @@ export default function Archive() {
   const [users, setUsers] = useState<Map<string, string>>(new Map())
   const [curCrop, setCurCrop] = useState<Map<string, string | null>>(new Map()) // planting_id → култура сега; null = периодът е изтрит
   const [detail, setDetail] = useState<ArchiveRow | null>(null)
-  const [f, setF] = useState({ base: '', q: '', module: '', reason: '', from: '', to: '', user: '', state: '' })
+  // филтри над таблицата само за това, което няма своя колона (база, потребител, период); останалите – в колоните
+  const EMPTY_F = { base: '', q: '', from: '', to: '', user: '' }
+  const [f, setF] = useState(EMPTY_F)
 
   async function load() {
     setLoading(true); setError(null)
@@ -96,24 +100,36 @@ export default function Archive() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, bases, users])
 
-  const view = useMemo(() => {
+  const pre = useMemo(() => {
     const q = f.q.trim().toLowerCase()
     return rows.filter((r) => {
       if (f.base && baseName(r) !== f.base) return false
       if (q && !`${r.field_name ?? ''} ${r.isak_number ?? ''}`.toLowerCase().includes(q)) return false
-      if (f.module && r.module !== f.module) return false
-      if (f.reason && r.reason !== f.reason) return false
       if (f.user && r.archived_by !== f.user) return false
       const day = localDay(r.archived_at)
       if (f.from && day < f.from) return false
       if (f.to && day > f.to) return false
-      if (f.state === 'active' && r.restored_at) return false
-      if (f.state === 'restored' && !r.restored_at) return false
       return true
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, f, bases])
-  const activeFilters = Object.values(f).filter(Boolean).length
+  const STATE_TEXT = { restored: 'Възстановен', gone: 'БЗС/периодът вече не съществува', crop: 'Културата е сменена', ok: 'В архива' } as const
+  const cols = useMemo<ColDef<ArchiveRow>[]>(() => [
+    { key: 'archived', label: 'Архивиран', kind: 'text', get: (r) => localDay(r.archived_at), sortGet: (r) => r.archived_at },
+    { key: 'reason', label: 'Причина', kind: 'text', get: (r) => REASON_LABEL[r.reason] },
+    { key: 'module', label: 'Модул', kind: 'text', get: (r) => MODULE_LABEL[r.module] },
+    { key: 'bzs', label: 'БЗС', kind: 'text', get: (r) => r.field_name },
+    { key: 'crop', label: 'Култура', kind: 'text', get: (r) => cropLabel(cropName(r.crop_at_archive)) || null },
+    { key: 'item', label: 'Сорт / продукт', kind: 'text', get: (r) => r.item_name },
+    { key: 'stage', label: 'Етап', kind: 'text', get: (r) => r.stage_label },
+    { key: 'area', label: 'Площ, дка', kind: 'num', get: (r) => planValues(r.module, r.snapshot?.row).area },
+    { key: 'rate', label: 'Норма / доза', kind: 'num', get: (r) => planValues(r.module, r.snapshot?.row).rate },
+    { key: 'state', label: 'Състояние', kind: 'text', get: (r) => STATE_TEXT[restoreState(r, curCrop.get(r.planting_id))] },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  ], [crops, curCrop])
+  const extra = Object.values(f).filter(Boolean).length
+  const tbl = useTable('archive', cols, pre, { search: { active: extra > 0, clear: () => setF(EMPTY_F) }, totalOverride: rows.length })
+  const view = tbl.view
 
   async function restore(r: ArchiveRow) {
     const what = `${r.item_name ?? 'реда'}${r.stage_label ? ` (${r.stage_label})` : ''}`
@@ -166,18 +182,6 @@ export default function Archive() {
             {opts.base.map((b) => <option key={b} value={b}>{b}</option>)}
           </select>
         </label>
-        <label className="field">Модул
-          <select className="input" value={f.module} onChange={(e) => setF({ ...f, module: e.target.value })}>
-            <option value="">Всички</option>
-            {PLAN_MODULES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-          </select>
-        </label>
-        <label className="field">Причина
-          <select className="input" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })}>
-            <option value="">Всички</option>
-            {(Object.keys(REASON_LABEL) as ArchiveReason[]).map((k) => <option key={k} value={k}>{REASON_LABEL[k]}</option>)}
-          </select>
-        </label>
         <label className="field">От дата
           <input className="input" type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />
         </label>
@@ -190,25 +194,16 @@ export default function Archive() {
             {opts.user.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
           </select>
         </label>
-        <label className="field">Състояние
-          <select className="input" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })}>
-            <option value="">Всички</option>
-            <option value="active">В архива</option>
-            <option value="restored">Възстановени</option>
-          </select>
-        </label>
-        <button className="btn outline" onClick={() => setF({ base: '', q: '', module: '', reason: '', from: '', to: '', user: '', state: '' })} disabled={activeFilters === 0}>
-          Изчисти филтрите{activeFilters ? ` (${activeFilters})` : ''}
-        </button>
         <button className="btn outline" onClick={exportXlsx} disabled={view.length === 0}>Експорт в Excel</button>
       </div>
 
+      {tbl.bar}
       <div className="card">
         <table className="grid" style={{ minWidth: 1300 }}>
           <thead>
             <tr>
-              <th>Архивиран</th><th>Причина</th><th>Модул</th><th>БЗС</th><th>Култура</th><th>Сорт / продукт</th><th>Етап</th>
-              <th className="num">Площ, дка</th><th className="num">Норма / доза</th><th>Състояние</th><th />
+              <th>{tbl.head('archived')}</th><th>{tbl.head('reason')}</th><th>{tbl.head('module')}</th><th>{tbl.head('bzs')}</th><th>{tbl.head('crop')}</th><th>{tbl.head('item')}</th><th>{tbl.head('stage')}</th>
+              <th className="num">{tbl.head('area')}</th><th className="num">{tbl.head('rate')}</th><th>{tbl.head('state')}</th><th />
             </tr>
           </thead>
           <tbody>

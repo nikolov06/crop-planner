@@ -4,7 +4,8 @@ import { fmtArea, fmtDka, fmtInt, fmtRate, cropColor, cropLabel } from '../lib/f
 import { downloadXlsx, type Cell } from '../lib/xlsx'
 import { mixText } from '../lib/soil'
 import { ColumnPicker, useHiddenCols } from '../lib/columns'
-import { MultiFilter, anyToken } from '../lib/multifilter'
+import { useTable } from '../lib/tablehead'
+import type { ColDef } from '../lib/tablefilter'
 import { BulkModal, FieldAddModal, FieldDeleteModal, FieldEditModal } from './RotationEdit'
 import { LegalBulkModal, LegalImportModal, LegalInput, WOBUF_CELL_STYLE, WoBufferCell, useLegalEdit, type LegalPatch } from './RotationLegal'
 import { SoilCell, useSoil } from './RotationSoil'
@@ -111,8 +112,6 @@ export default function Rotation() {
   const [error, setError] = useState<string | null>(null)
   // търсене от адреса (#/rotation?q=…), напр. от „Отвори в Сеитбооборот“ в картата
   const [q, setQ] = useState(() => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('q') ?? '')
-  const [sel, setSel] = useState<Record<string, string>>({})          // текст/избор по колона
-  const [sort, setSort] = useState<{ key: ColKey; dir: 1 | -1 }>({ key: 'field_name', dir: 1 })
   const [openId, setOpenId] = useState<string | null>(null)
   const colPrefs = useHiddenCols('rotation')
   const [reloadKey, setReloadKey] = useState(0)
@@ -200,67 +199,26 @@ export default function Rotation() {
     return () => { cancelled = true }
   }, [reloadKey])
 
-  const options = useMemo(() => {
-    const o: Partial<Record<ColKey, string[]>> = {}
-    for (const c of COLS) {
-      if (c.kind !== 'select') continue
-      const set = new Set<string>()
-      // землищата: само от избраните стопански бази (ако има избрани)
-      const src = c.key === 'settlement' && sel.base
-        ? rows.filter((r) => anyToken(sel.base, (t) => (t === EMPTY ? !r.farm_base_name : r.farm_base_name === t)))
-        : rows
-      for (const r of src) {
-        if (c.key === 'variety' || c.key === 'repro') seedVals(r, c.key).forEach((v) => set.add(v))
-        else { const v = tv(r, c.key); if (v) set.add(v) }
-      }
-      const arr = Array.from(set)
-      arr.sort((a, b) => c.key === 'potential' ? (POT_RANK[a] ?? 9) - (POT_RANK[b] ?? 9) : a.localeCompare(b, 'bg'))
-      o[c.key] = arr
-    }
-    return o
+  // филтър и сортиране по колони (общият компонент; помни се в браузъра)
+  const cols = useMemo<ColDef<Row>[]>(() => COLS.map((c): ColDef<Row> => {
+    const base = { key: c.key, label: c.key }
+    if (c.kind === 'num') return { ...base, kind: 'num', get: (r) => numVal(r, c.key as NumKey) }
+    if (c.key === 'variety' || c.key === 'repro') return { ...base, kind: 'text', get: (r) => seedVals(r, c.key as 'variety' | 'repro') }
+    if (c.key === 'potential') return { ...base, kind: 'text', get: (r) => tv(r, c.key), order: (a, b) => (POT_RANK[a] ?? 9) - (POT_RANK[b] ?? 9), sortGet: (r) => (r.potential ? POT_RANK[r.potential] ?? 9 : null) }
+    const crop = c.key === 'crop' || c.key === 'p1' || c.key === 'p2' || c.key === 'p3' || c.key === 'p4'
+    return { ...base, kind: 'text', get: (r) => tv(r, c.key), ...(crop ? { fmt: (v: string) => cropLabel(v) ?? v } : {}) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, sel.base, sa.version])
-
-  const activeCount = Object.values(sel).filter(Boolean).length + (q ? 1 : 0)
-  const clearAll = () => { setQ(''); setSel({}) }
-
-  const view = useMemo(() => {
+  }), [sa.version])
+  const pre = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    const list = rows.filter((r) => {
-      if (needle) {
-        const hay = [r.field_name, r.code, r.isak_number, r.work_field_name, r.settlement_name, ...(r.aliases ?? []).map((a) => a.name)].filter(Boolean).join(' ').toLowerCase()
-        if (!hay.includes(needle)) return false
-      }
-      for (const c of COLS) {
-        if (c.kind === 'num') continue
-        const f = sel[c.key]; if (!f) continue
-        if (c.kind === 'text') { if (!tv(r, c.key).toLowerCase().includes(f.toLowerCase())) return false; continue }
-        if (c.key === 'variety' || c.key === 'repro') {
-          const vs = seedVals(r, c.key)
-          if (!anyToken(f, (t) => (t === EMPTY ? vs.length === 0 : vs.includes(t)))) return false
-          continue
-        }
-        const v = tv(r, c.key)
-        if (!anyToken(f, (t) => (t === EMPTY ? v === '' : v === t))) return false
-      }
-      return true
-    })
-    const { key, dir } = sort
-    const col = COLS.find((c) => c.key === key)!
-    list.sort((a, b) => {
-      if (col.kind === 'num') return ((numVal(a, key as NumKey) ?? -1) - (numVal(b, key as NumKey) ?? -1)) * dir
-      const f = (r: Row) => key === 'variety' || key === 'repro' ? (seedVals(r, key)[0] ?? '') : tv(r, key)
-      if (key === 'potential') return ((POT_RANK[f(a)] ?? 0) - (POT_RANK[f(b)] ?? 0)) * dir
-      return f(a).localeCompare(f(b), 'bg') * dir
-    })
-    return list
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, q, sel, sort, sa.version])
+    if (!needle) return rows
+    return rows.filter((r) => [r.field_name, r.code, r.isak_number, r.work_field_name, r.settlement_name, ...(r.aliases ?? []).map((a) => a.name)].filter(Boolean).join(' ').toLowerCase().includes(needle))
+  }, [rows, q])
+  const tbl = useTable('rotation', cols, pre, { hidden: colPrefs.hidden, search: { active: q.trim() !== '', clear: () => setQ('') }, totalOverride: rows.length })
+  const view = tbl.view
 
   const total = useMemo(() => view.reduce((s, r) => s + (r.area_da ?? 0), 0), [view])
   const legalTotal = useMemo(() => view.reduce((s, r) => ({ l: s.l + (r.legal_area_dka ?? 0), b: s.b + (r.fcy_id ? r.buffer_strip_dka ?? 0 : 0), w: s.w + (r.area_wo_buffer_dka ?? 0) }), { l: 0, b: 0, w: 0 }), [view])
-  const toggleSort = (key: ColKey) => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: 1 }))
-  const arrow = (key: ColKey) => (sort.key === key ? (sort.dir === 1 ? '▲' : '▼') : '')
 
   const seasonLabel = rows[0]?.season_label
   const prevLabels = [1, 2, 3, 4].map((i) => rows.find((r) => r[`season_prev${i}` as keyof Row])?.[`season_prev${i}` as keyof Row] as string | undefined)
@@ -310,7 +268,6 @@ export default function Rotation() {
           Търсене (име, БЗС, разширено име, землище)
           <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
-        <button className="btn outline" onClick={clearAll} disabled={activeCount === 0}>Изчисти филтрите{activeCount ? ` (${activeCount})` : ''}</button>
         <span style={{ position: 'relative' }}>
           <button className={unlocked.size ? 'btn' : 'btn outline'} onClick={() => setLockOpen((o) => !o)} aria-expanded={lockOpen}>{unlocked.size ? `🔓 Редакция в таблицата (${unlocked.size})` : '🔒 Редакция в таблицата'}</button>
           {lockOpen && (
@@ -354,6 +311,7 @@ export default function Rotation() {
       {modal?.kind === 'edit' && <FieldEditModal fieldId={modal.id} fieldName={modal.name} onClose={() => setModal(null)} onDone={done} onDelete={() => setModal({ kind: 'del', id: modal.id, name: modal.name })} />}
       {modal?.kind === 'del' && <FieldDeleteModal fieldId={modal.id} fieldName={modal.name} onClose={() => setModal(null)} onDone={done} />}
 
+      {tbl.bar}
       <div className="card">
         <table className="grid rot">
           <thead>
@@ -362,7 +320,7 @@ export default function Rotation() {
                 onChange={() => setPicked((p) => { const n = new Set(p); if (view.length > 0 && view.every((x) => n.has(x.field_id))) view.forEach((x) => n.delete(x.field_id)); else view.forEach((x) => n.add(x.field_id)); return n })} /></th>
               {shownCols.map((c) => (
                 <th key={c.key} className={c.kind === 'num' ? 'num' : ''}>
-                  <button onClick={() => toggleSort(c.key)}>{label[c.key]} {arrow(c.key)}</button>
+                  {tbl.head(c.key, label[c.key])}
                   {c.key === 'field_name' && (
                     <ColumnPicker items={colPrefs.ordered(COLS.slice(1)).map((x) => ({ key: x.key, label: label[x.key] }))}
                       hidden={colPrefs.hidden} onToggle={colPrefs.toggle} onShowAll={colPrefs.showAll}
@@ -371,22 +329,6 @@ export default function Rotation() {
                 </th>
               ))}
               <th aria-label="Действия" />
-            </tr>
-            <tr className="filter-row">
-              <th />
-              {shownCols.map((c) => (
-                <th key={c.key} className={c.kind === 'num' ? 'num' : ''}>
-                  {c.kind === 'text' && (
-                    <input className="input fi" placeholder="Филтър" value={sel[c.key] ?? ''} onChange={(e) => setSel({ ...sel, [c.key]: e.target.value })} aria-label={`Филтър ${label[c.key]}`} />
-                  )}
-                  {c.kind === 'select' && (
-                    <MultiFilter value={sel[c.key] ?? ''} onChange={(v) => setSel({ ...sel, [c.key]: v })} ariaLabel={`Филтър ${label[c.key]}`}
-                      specials={[{ value: EMPTY, label: '— празно —' }]}
-                      options={(options[c.key] ?? []).map((v) => ({ value: v, label: cropKeys.includes(c.key) ? cropLabel(v) : v }))} />
-                  )}
-                </th>
-              ))}
-              <th />
             </tr>
           </thead>
           <tbody>

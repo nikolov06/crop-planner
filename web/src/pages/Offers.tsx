@@ -2,7 +2,8 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useConfirm } from '../lib/confirm'
 import { downloadXlsx } from '../lib/xlsx'
-import { MultiFilter, anyToken } from '../lib/multifilter'
+import { useTable } from '../lib/tablehead'
+import type { ColDef } from '../lib/tablefilter'
 import { loadSeedNeedByVariety, type VarietyNeed } from '../lib/seeddata'
 import { seedCost } from '../lib/seedcalc'
 
@@ -57,8 +58,6 @@ export default function Offers({ module }: { module: Module }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
-  const [fSup, setFSup] = useState('')
-  const [fStatus, setFStatus] = useState('')
   const [q, setQ] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
   const [edit, setEdit] = useState<null | { offer: Offer | null }>(null)
@@ -144,24 +143,29 @@ export default function Offers({ module }: { module: Module }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lines, rejected])
 
-  const view = useMemo(() => {
+  // търсенето е преди филтрите в колоните (Доставчик и Статус са вече в колоните)
+  const pre = useMemo(() => {
     const n = q.trim().toLowerCase()
-    return offers.filter((o) => {
-      if (!anyToken(fSup, (t) => o.supplier_id === t)) return false
-      if (!anyToken(fStatus, (t) => o.status === t)) return false
-      if (n) {
-        const hay = `${supName.get(o.supplier_id) ?? ''} ${o.offer_no ?? ''} ${o.note ?? ''} ${(linesBy.get(o.offer_id) ?? []).map((l) => prodById.get(pid(l))?.name ?? '').join(' ')}`.toLowerCase()
-        if (!hay.includes(n)) return false
-      }
-      return true
-    })
+    if (!n) return offers
+    return offers.filter((o) => `${supName.get(o.supplier_id) ?? ''} ${o.offer_no ?? ''} ${o.note ?? ''} ${(linesBy.get(o.offer_id) ?? []).map((l) => prodById.get(pid(l))?.name ?? '').join(' ')}`.toLowerCase().includes(n))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offers, fSup, fStatus, q, supName, linesBy, prodById])
+  }, [offers, q, supName, linesBy, prodById])
+  const cols = useMemo<ColDef<Offer>[]>(() => [
+    { key: 'date', label: 'Дата', kind: 'text', get: (o) => o.offer_date },
+    { key: 'no', label: '№', kind: 'text', get: (o) => o.offer_no },
+    { key: 'supplier', label: 'Доставчик', kind: 'text', get: (o) => supName.get(o.supplier_id) ?? null },
+    { key: 'valid', label: 'Валидна до', kind: 'text', get: (o) => o.valid_until },
+    { key: 'lines', label: 'Редове', kind: 'num', get: (o) => (linesBy.get(o.offer_id) ?? []).length },
+    { key: 'status', label: 'Статус', kind: 'text', get: (o) => STATUS[o.status] },
+  ], [supName, linesBy])
+  const tbl = useTable(`offers.${module}`, cols, pre, { search: { active: q.trim() !== '', clear: () => setQ('') }, totalOverride: offers.length })
+  const view = tbl.view
 
   const seasonLabel = seasons.find((s) => s.season_id === seasonId)?.label ?? ''
   function exportXlsx() {
     const rows: (string | number | boolean | null)[][] = []
-    for (const o of offers) for (const l of linesBy.get(o.offer_id) ?? []) {
+    // само филтрираните оферти, в текущото сортиране
+    for (const o of view) for (const l of linesBy.get(o.offer_id) ?? []) {
       rows.push([seasonLabel, o.offer_date, o.offer_no, supName.get(o.supplier_id) ?? '', STATUS[o.status], o.valid_until, prodById.get(pid(l))?.name ?? '', l.price, `евро/${UNIT_TEXT[l.price_unit]}`, l.min_qty ?? null, l.is_preferred, o.note])
     }
     downloadXlsx(`оферти_${MODULE_TEXT[module]}_${seasonLabel.replace('/', '-')}.xlsx`, 'Оферти', ['Сезон', 'Дата', '№ оферта', 'Доставчик', 'Статус', 'Валидна до', isSeed ? 'Сорт / хибрид' : 'Продукт', 'Цена без ДДС', 'Единица', 'Мин. количество', isSeed ? 'Избрана' : 'Основна', 'Бележка'], rows)
@@ -186,17 +190,12 @@ export default function Offers({ module }: { module: Module }) {
         <label className="field grow">{isSeed ? 'Търсене (доставчик, №, сорт)' : 'Търсене (доставчик, №, продукт)'}
           <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
-        <label className="field">Доставчик
-          <MultiFilter value={fSup} onChange={setFSup} ariaLabel="Доставчик" options={sups.map((s) => ({ value: s.supplier_id, label: s.name }))} />
-        </label>
-        <label className="field">Статус
-          <MultiFilter value={fStatus} onChange={setFStatus} ariaLabel="Статус" options={(Object.keys(STATUS) as Status[]).map((k) => ({ value: k, label: STATUS[k] }))} />
-        </label>
         <button className="btn outline" onClick={() => setSupOpen(true)}>Доставчици…</button>
-        <button className="btn outline" onClick={exportXlsx} disabled={lines.length === 0}>Експорт в Excel</button>
+        <button className="btn outline" onClick={exportXlsx} disabled={lines.length === 0 || view.length === 0}>Експорт в Excel</button>
         <button className="btn" onClick={() => setEdit({ offer: null })} disabled={seasonId == null}>+ Нова оферта</button>
       </div>
 
+      {tbl.bar}
       {isSeed && (
         <div className="subtabs" role="tablist">
           <button role="tab" aria-selected={tab === 'compare'} className={`btn ${tab === 'compare' ? '' : 'outline'}`} onClick={() => setTab('compare')}>Сравнение по сорт</button>
@@ -217,7 +216,7 @@ export default function Offers({ module }: { module: Module }) {
       <div className="card" hidden={isSeed && tab !== 'list'}>
         <table className="grid">
           <thead>
-            <tr><th>Дата</th><th>№</th><th>Доставчик</th><th>Валидна до</th><th className="num">Редове</th><th>Статус</th><th /></tr>
+            <tr><th>{tbl.head('date')}</th><th>{tbl.head('no')}</th><th>{tbl.head('supplier')}</th><th>{tbl.head('valid')}</th><th className="num">{tbl.head('lines')}</th><th>{tbl.head('status')}</th><th /></tr>
           </thead>
           <tbody>
             {view.map((o) => {

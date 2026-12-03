@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useTable } from '../lib/tablehead'
+import type { ColDef } from '../lib/tablefilter'
 import { supabase } from '../lib/supabase'
 import { downloadXlsx, type Cell } from '../lib/xlsx'
 import { herbLabel } from '../lib/seedtech'
@@ -340,8 +342,6 @@ export default function Nomenclatures() {
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
   const [q, setQ] = useState('')
-  const [colFilters, setColFilters] = useState<Record<string, string>>({})
-  const [showFilters, setShowFilters] = useState(false)
   const [limit, setLimit] = useState(PAGE)
   const [reload, setReload] = useState(0)
 
@@ -357,23 +357,14 @@ export default function Nomenclatures() {
   const [busyDel, setBusyDel] = useState(false)
 
   const needle = q.trim().toLowerCase()
-  const activeFilters = Object.entries(colFilters).filter(([, v]) => v !== '')
-
-  const shown = useMemo(() => {
-    const act = Object.entries(colFilters).filter(([, v]) => v !== '')
-    return rows.filter((r) => {
-      if (needle && !sel.cols.some((c) => textOf(getVal(r, c.key), c).toLowerCase().includes(needle))) return false
-      for (const [key, val] of act) {
-        const c = sel.cols.find((x) => x.key === key)
-        if (!c) continue
-        const t = textOf(getVal(r, key), c)
-        if (c.bool) {
-          if (t !== val) return false
-        } else if (!t.toLowerCase().includes(val.toLowerCase())) return false
-      }
-      return true
-    })
-  }, [rows, needle, colFilters, sel])
+  // филтър и сортиране по колони – отделно запомнени за всяка номенклатура
+  const cols = useMemo<ColDef<Record<string, unknown>>[]>(() => sel.cols.map((c) => (c.num
+    ? { key: c.key, label: c.label, kind: 'num' as const, get: (r: Record<string, unknown>) => { const v = getVal(r, c.key); return v == null || v === '' ? null : Number(v) } }
+    : { key: c.key, label: c.label, kind: 'text' as const, get: (r: Record<string, unknown>) => textOf(getVal(r, c.key), c) })), [sel])
+  const pre = useMemo(() => (needle ? rows.filter((r) => sel.cols.some((c) => textOf(getVal(r, c.key), c).toLowerCase().includes(needle))) : rows), [rows, needle, sel])
+  const tbl = useTable(`nom.${sel.id}`, cols, pre, { search: { active: needle !== '', clear: () => setQ('') }, totalOverride: rows.length })
+  const shown = tbl.view
+  useEffect(() => { setLimit(PAGE) }, [tbl.state])
 
   useEffect(() => {
     let cancelled = false
@@ -395,7 +386,6 @@ export default function Nomenclatures() {
   function choose(n: Nom) {
     setSel(n)
     setQ('')
-    setColFilters({})
     setLimit(PAGE)
     setInfo(null)
   }
@@ -539,7 +529,7 @@ export default function Nomenclatures() {
           <div className="page-head">
             <h2>{sel.label}</h2>
             <span className="muted">
-              {loading ? 'Зареждане…' : needle || activeFilters.length ? `${shown.length} от ${rows.length} записа` : `${rows.length} записа`}
+              {loading ? 'Зареждане…' : tbl.active ? `${shown.length} от ${rows.length} записа` : `${rows.length} записа`}
             </span>
           </div>
           <div className="filters">
@@ -547,42 +537,19 @@ export default function Nomenclatures() {
               Търсене във всички колони
               <input className="input" type="search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE) }} />
             </label>
-            <button className="btn outline" onClick={() => setShowFilters((x) => !x)} aria-pressed={showFilters}>
-              {showFilters ? 'Скрий филтрите по колони' : 'Филтри по колони'}{activeFilters.length ? ` (${activeFilters.length})` : ''}
-            </button>
-            {(needle || activeFilters.length > 0) && (
-              <button className="btn outline" onClick={() => { setQ(''); setColFilters({}); setLimit(PAGE) }}>Изчисти филтрите</button>
-            )}
             <button className="btn outline" onClick={exportXlsx} disabled={loading || shown.length === 0}>Експорт в Excel</button>
             <button className="btn" onClick={() => openEditor(null)} disabled={loading}>+ Добави</button>
           </div>
           {info && <div className="banner ok" role="status">{info}</div>}
           {error && <div className="banner err" role="alert">Грешка: {error}</div>}
+          {tbl.bar}
           <div className="card">
             <table className="grid narrow">
               <thead>
                 <tr>
                   <th aria-label="Действия" style={{ width: 84 }}></th>
-                  {sel.cols.map((c) => <th key={c.key} className={c.num ? 'num' : ''}>{c.label}</th>)}
+                  {sel.cols.map((c) => <th key={c.key} className={c.num ? 'num' : ''}>{tbl.head(c.key, c.label)}</th>)}
                 </tr>
-                {showFilters && (
-                  <tr className="filter-row">
-                    <th></th>
-                    {sel.cols.map((c) => (
-                      <th key={c.key}>
-                        {c.bool ? (
-                          <select className="input fi" aria-label={`Филтър ${c.label}`} value={colFilters[c.key] ?? ''}
-                            onChange={(e) => { setColFilters({ ...colFilters, [c.key]: e.target.value }); setLimit(PAGE) }}>
-                            <option value="">Всички</option><option value="Да">Да</option><option value="Не">Не</option>
-                          </select>
-                        ) : (
-                          <input className="input fi" type="search" placeholder="Филтър" aria-label={`Филтър ${c.label}`}
-                            value={colFilters[c.key] ?? ''} onChange={(e) => { setColFilters({ ...colFilters, [c.key]: e.target.value }); setLimit(PAGE) }} />
-                        )}
-                      </th>
-                    ))}
-                  </tr>
-                )}
               </thead>
               <tbody>
                 {visible.map((r, i) => (

@@ -62,6 +62,8 @@ export type RecapNode = {
   herb?: string | null
   planned?: string[]
   breeder?: string | null
+  /** само на ниво сорт: фирмите на БЗС-тата (за филтъра; не влияе на закръглянето) */
+  companies?: string[]
   children: RecapNode[]
 }
 
@@ -98,6 +100,7 @@ function leaf(rows: RecapInput[], price: SeedPrice | undefined): RecapNode {
     priceMissing: !noQty && (!price || cost.value == null), unitMismatch: cost.mismatch, missingQty, missingWhat: [...what], noQty,
     oil: r0.oil ?? null, herb: r0.herb ?? null, breeder: r0.breeder ?? null,
     planned: [...new Set(rows.map((r) => r.planned).filter((x): x is string => !!x))].sort(),
+    companies: [...new Set(rows.map((r) => r.company))].sort((a, b) => a.localeCompare(b, 'bg')),
     children: [],
   }
 }
@@ -253,6 +256,7 @@ function mergeVariety(key: string, leaves: RecapNode[]): RecapNode {
     ...n, children: [], unit: v0.unit, price: v0.price, rateUnit: v0.rateUnit, avgRate: wArea > 0 ? wSum / wArea : null,
     oil: v0.oil ?? null, herb: v0.herb ?? null, breeder: v0.breeder ?? null,
     planned: [...new Set(leaves.flatMap((l) => l.planned ?? []))].sort(),
+    companies: [...new Set(leaves.flatMap((l) => l.companies ?? []))].sort((a, b) => a.localeCompare(b, 'bg')),
   }
 }
 
