@@ -39,8 +39,13 @@ export function useTable<R>(screen: string, cols: ColDef<R>[], rows: R[], opts?:
   /** брой на показаните (когато редовете се филтрират и след таблицата, напр. групи) */
   shownOverride?: number
 }): Table<R> {
-  const [state, setState] = useState<TableState>(() => { try { return parseState(localStorage.getItem(KEY(screen))) } catch { return parseState(null) } })
-  useEffect(() => { try { localStorage.setItem(KEY(screen), JSON.stringify(state)) } catch { /* без запомняне */ } }, [screen, state])
+  // състоянието е по ключ на екрана (напр. всяка номенклатура отделно): при смяна на ключа се зарежда запомненото за него
+  const read = (k: string) => { try { return parseState(localStorage.getItem(KEY(k))) } catch { return parseState(null) } }
+  const [box, setBox] = useState<{ screen: string; st: TableState }>(() => ({ screen, st: read(screen) }))
+  if (box.screen !== screen) setBox({ screen, st: read(screen) })
+  const state = box.screen === screen ? box.st : read(screen)
+  const setState = (f: (s: TableState) => TableState) => setBox((b) => ({ screen: b.screen, st: f(b.st) }))
+  useEffect(() => { if (box.screen === screen) { try { localStorage.setItem(KEY(screen), JSON.stringify(box.st)) } catch { /* без запомняне */ } } }, [screen, box])
   const hidden = opts?.hidden
   const view = useMemo(() => applyTable(rows, cols, state, hidden), [rows, cols, state, hidden])
   const colActive = cols.some((c) => !hidden?.has(c.key) && isActive(state.filters[c.key]))
