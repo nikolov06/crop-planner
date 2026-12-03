@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
 import { cropColor, fmtDka } from '../lib/format'
-import { MultiFilter, splitMulti } from '../lib/multifilter'
+import { useTable } from '../lib/tablehead'
+import type { ColDef } from '../lib/tablefilter'
 import { downloadXlsxBook, type Cell, type Sheet } from '../lib/xlsx'
 import { ENP_GROUP, computeCompany, fmtPct, placeLabel, statusText, type CompanyRecap, type EcoRule, type GroupArea, type SchemeResult } from '../lib/recap'
 
@@ -82,7 +83,6 @@ export default function RotationRecap() {
   const [rule, setRule] = useState<EcoRule | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [fCrop, setFCrop] = useState('')
   const [picked, setPicked] = useState<string | null>(null)
   const [fbOpen, setFbOpen] = useState(false)
 
@@ -133,7 +133,45 @@ export default function RotationRecap() {
   }, [rows, rule]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (firms.length && !firms.some((f) => f.key === picked)) setPicked(firms[0].key) }, [firms, picked])
-  const groupsH = [{ label: 'В холдинга', firms: firms.filter((f) => f.inHolding) }, { label: 'Извън холдинга', firms: firms.filter((f) => !f.inHolding) }].filter((g) => g.firms.length)
+  const groupsOf = (fs: Firm[]) => [{ label: 'В холдинга', firms: fs.filter((f) => f.inHolding) }, { label: 'Извън холдинга', firms: fs.filter((f) => !f.inHolding) }].filter((g) => g.firms.length)
+
+  // филтри по колони: само скриват редове; процентите по фирма се смятат както досега върху всичките ѝ култури
+  const areaCols = useMemo<ColDef<Firm>[]>(() => [
+    { key: 'name', label: 'Фирма', kind: 'text', get: (f) => f.name },
+    ...AREA_COLS.map((c): ColDef<Firm> => ({ key: c.key, label: c.label, kind: 'num', get: (f) => colArea(f.main, c) })),
+    { key: 'total', label: 'Общо', kind: 'num', get: (f) => totalArea(f.main) },
+  ], [])
+  const pct = (v: number) => Math.round(v * 10000) / 100
+  const scheme = (f: Firm, s: 'dzes' | 'ekorok') => (f.recap.total <= 0 ? 'няма площ' : f.recap[s].ok ? 'Покрива' : statusText(f.recap[s]))
+  const ecoCols = useMemo<ColDef<Firm>[]>(() => {
+    const p = (g: (r: CompanyRecap) => number) => (f: Firm) => (f.recap.total > 0 ? pct(g(f.recap)) : null)
+    return [
+      { key: 'name', label: 'Фирма', kind: 'text', get: (f) => f.name },
+      { key: 'dI', label: 'ДЗЕС I', kind: 'num', get: p((r) => r.I) },
+      { key: 'dII', label: 'ДЗЕС I+II', kind: 'num', get: p((r) => r.I_II) },
+      { key: 'dIII', label: 'ДЗЕС III', kind: 'num', get: p((r) => r.III) },
+      { key: 'dSt', label: 'ДЗЕС статус', kind: 'text', get: (f) => scheme(f, 'dzes') },
+      { key: 'eI', label: 'ЕКОРОК I', kind: 'num', get: p((r) => r.I) },
+      { key: 'eIII', label: 'ЕКОРОК I+II+III', kind: 'num', get: p((r) => r.I_II_III) },
+      { key: 'eIV', label: 'ЕКОРОК IV', kind: 'num', get: p((r) => r.IV) },
+      { key: 'eSt', label: 'ЕКОРОК статус', kind: 'text', get: (f) => scheme(f, 'ekorok') },
+    ]
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const enpCols = useMemo<ColDef<Firm>[]>(() => [
+    { key: 'name', label: 'Фирма', kind: 'text', get: (f) => f.name },
+    { key: 'total', label: 'Обща площ', kind: 'num', get: (f) => f.recap.total },
+    { key: 'npp', label: 'НПП', kind: 'num', get: (f) => colArea(f.main, AREA_COLS[6]) },
+    { key: 'lu', label: 'Люцерна', kind: 'num', get: (f) => colArea(f.main, AREA_COLS[7]) },
+    { key: 'enp', label: 'Общо ЕНП', kind: 'num', get: (f) => f.recap.enpArea },
+    { key: 'share', label: 'Дял', kind: 'num', get: (f) => (f.recap.total > 0 ? pct(f.recap.enpShare) : null) },
+    { key: 'need', label: 'Необходимо', kind: 'num', get: (f) => Math.round(f.recap.enpNeeded * 100) / 100 },
+    { key: 'diff', label: 'Разлика', kind: 'num', get: (f) => Math.round(f.recap.enpDiff * 100) / 100 },
+  ], [])
+  const areaT = useTable('rrecap.area', areaCols, firms)
+  const ecoT = useTable('rrecap.eco', ecoCols, firms)
+  const enpT = useTable('rrecap.enp', enpCols, firms)
+  const groupsA = groupsOf(areaT.view), groupsE = groupsOf(ecoT.view), groupsN = groupsOf(enpT.view)
+  const vis = (t: string, on: boolean) => (on ? `${t} (видими)` : t)
   const mainAll = useMemo(() => rows.filter((r) => r.role === 'main'), [rows])
   const secondAll = useMemo(() => rows.filter((r) => r.role === 'second'), [rows])
   const scored = firms.filter((f) => f.recap.total > 0)
@@ -150,15 +188,24 @@ export default function RotationRecap() {
     return list.sort((a, b) => a.bzs.localeCompare(b.bzs, 'bg'))
   }, [mainAll])
 
-  // филтър по култура – само за таблицата с площи
-  const chosen = splitMulti(fCrop)
-  const cols = chosen.length ? AREA_COLS.filter((c) => chosen.includes(c.key) || (c.enp && ['npp', 'lu', 'gr'].some((k) => chosen.includes(k)))) : AREA_COLS
-  const rowTotal = (rs: VRow[]) => (chosen.length ? cols.filter((c) => !c.enp).reduce((a, c) => a + colArea(rs.filter((r) => r.in_total && r.recap_group), c), 0) : totalArea(rs))
+  // таблица с площи: при филтър сумите са само за видимите фирми
+  const visKeys = new Set(areaT.view.map((f) => f.key))
+  const mainV = areaT.active ? areaT.view.flatMap((f) => f.main) : mainAll
+  const secondV = areaT.active ? secondAll.filter((r) => visKeys.has(r.company_id ?? '—')) : secondAll
 
   // стопански бази (засята площ)
   const baseNames = Array.from(new Set(bases.map((b) => b.farm_base_name ?? 'Без база'))).sort((a, b) => a.localeCompare(b, 'bg'))
   const baseArea = (base: string | null, crop: string) => bases.reduce((a, b) => a + ((base == null || (b.farm_base_name ?? 'Без база') === base) && b.crop_name === crop ? Number(b.planted_area_dka) : 0), 0)
   const baseTotal = (base: string | null) => BASE_COLS.reduce((a, c) => a + baseArea(base, c.crop), 0)
+  type BaseRow = { name: string; v: number[]; total: number }
+  const baseRowsAll = useMemo<BaseRow[]>(() => baseNames.map((b) => ({ name: b, v: BASE_COLS.map((c) => baseArea(b, c.crop)), total: baseTotal(b) })), [bases]) // eslint-disable-line react-hooks/exhaustive-deps
+  const baseCols = useMemo<ColDef<BaseRow>[]>(() => [
+    { key: 'name', label: 'Стопанска база', kind: 'text', get: (r) => r.name },
+    ...BASE_COLS.map((c, i): ColDef<BaseRow> => ({ key: c.crop, label: c.label, kind: 'num', get: (r) => r.v[i] })),
+    { key: 'total', label: 'Общо', kind: 'num', get: (r) => r.total },
+  ], [])
+  const baseT = useTable('rrecap.base', baseCols, baseRowsAll)
+  const baseSum = (i: number) => baseT.view.reduce((a, r) => a + r.v[i], 0)
   const autumn = BASE_COLS.filter((c) => c.autumn).reduce((a, c) => a + baseArea(null, c.crop), 0)
   const spring = BASE_COLS.filter((c) => !c.autumn).reduce((a, c) => a + baseArea(null, c.crop), 0)
   const bAll = autumn + spring
@@ -170,20 +217,21 @@ export default function RotationRecap() {
     const n = (v: number) => Math.round(v * 1000) / 1000
     const p = (v: number) => Math.round(v * 10000) / 10000
     const areaRows: Cell[][] = []
-    for (const g of groupsH) {
+    const va = areaT.active
+    for (const g of groupsA) {
       areaRows.push([g.label])
       for (const f of g.firms) areaRows.push([f.name, ...AREA_COLS.map((c) => n(colArea(f.main, c))), n(totalArea(f.main))])
       const all = g.firms.flatMap((f) => f.main)
-      areaRows.push(['Общо за групата', ...AREA_COLS.map((c) => n(colArea(all, c))), n(totalArea(all))])
+      areaRows.push([vis('Общо за групата', va), ...AREA_COLS.map((c) => n(colArea(all, c))), n(totalArea(all))])
     }
-    areaRows.push(['Общо за деклариране в ИСАК', ...AREA_COLS.map((c) => n(colArea(mainAll, c))), n(totalArea(mainAll))])
-    areaRows.push(['Втора култура', ...AREA_COLS.map((c) => n(colArea(secondAll, c))), n(totalArea(secondAll))])
-    areaRows.push(['Общо за планиране и изпълнение', ...AREA_COLS.map((c) => n(colArea(mainAll, c) + colArea(secondAll, c))), n(totalArea(mainAll) + totalArea(secondAll))])
-    const ecoRows: Cell[][] = firms.map((f) => [f.name, f.inHolding ? 'Да' : 'Не', n(f.recap.total), f.recap.nCrops, p(f.recap.I), p(f.recap.I_II), p(f.recap.III), f.recap.dzes.ok ? 'Покрива' : f.recap.dzes.fails.map((x) => x.text).join('; '),
+    areaRows.push([vis('Общо за деклариране в ИСАК', va), ...AREA_COLS.map((c) => n(colArea(mainV, c))), n(totalArea(mainV))])
+    areaRows.push(['Втора култура', ...AREA_COLS.map((c) => n(colArea(secondV, c))), n(totalArea(secondV))])
+    areaRows.push([vis('Общо за планиране и изпълнение', va), ...AREA_COLS.map((c) => n(colArea(mainV, c) + colArea(secondV, c))), n(totalArea(mainV) + totalArea(secondV))])
+    const ecoRows: Cell[][] = ecoT.view.map((f) => [f.name, f.inHolding ? 'Да' : 'Не', n(f.recap.total), f.recap.nCrops, p(f.recap.I), p(f.recap.I_II), p(f.recap.III), f.recap.dzes.ok ? 'Покрива' : f.recap.dzes.fails.map((x) => x.text).join('; '),
       p(f.recap.I), p(f.recap.I_II_III), p(f.recap.IV), f.recap.ekorok.ok ? 'Покрива' : f.recap.ekorok.fails.map((x) => x.text).join('; ')])
-    const rankRows: Cell[][] = firms.flatMap((f) => f.recap.ranked.map((x) => [f.name, x.place, groupLabel(x.group), n(x.area), p(x.share), placeLabel(x.place)] as Cell[]))
-    const enpRows: Cell[][] = firms.map((f) => [f.name, n(f.recap.total), n(colArea(f.main, AREA_COLS[6])), n(colArea(f.main, AREA_COLS[7])), null, n(f.recap.enpArea), p(f.recap.enpShare), n(f.recap.enpNeeded), n(f.recap.enpDiff)])
-    const baseRows: Cell[][] = [...baseNames.map((b) => [b, ...BASE_COLS.map((c) => n(baseArea(b, c.crop))), n(baseTotal(b))]), ['Общо', ...BASE_COLS.map((c) => n(baseArea(null, c.crop))), n(baseTotal(null))],
+    const rankRows: Cell[][] = ecoT.view.flatMap((f) => f.recap.ranked.map((x) => [f.name, x.place, groupLabel(x.group), n(x.area), p(x.share), placeLabel(x.place)] as Cell[]))
+    const enpRows: Cell[][] = enpT.view.map((f) => [f.name, n(f.recap.total), n(colArea(f.main, AREA_COLS[6])), n(colArea(f.main, AREA_COLS[7])), null, n(f.recap.enpArea), p(f.recap.enpShare), n(f.recap.enpNeeded), n(f.recap.enpDiff)])
+    const baseRows: Cell[][] = [...baseT.view.map((b) => [b.name, ...b.v.map(n), n(b.total)]), [vis('Общо', baseT.active), ...BASE_COLS.map((_, i) => n(baseSum(i))), n(baseT.view.reduce((a, r) => a + r.total, 0))],
       [], ['Есенници (ечемик, пшеница, рапица)', n(autumn), bAll ? p(autumn / bAll) : null], ['Пролетници', n(spring), bAll ? p(spring / bAll) : null]]
     const r = effRule
     const sheets: Sheet[] = [
@@ -220,9 +268,6 @@ export default function RotationRecap() {
             {seasons.map((s) => <option key={s.season_id} value={s.season_id}>{s.label}{s.is_current ? ' (текуща)' : ''}</option>)}
           </select>
         </label>
-        <label className="field">Култура (таблица с площи)
-          <MultiFilter value={fCrop} onChange={setFCrop} ariaLabel="Култура" options={AREA_COLS.filter((c) => !c.enp).map((c) => ({ value: c.key, label: c.label }))} />
-        </label>
         <span style={{ flex: 1 }} />
         <button className="btn" onClick={exportXlsx} disabled={loading || firms.length === 0}>Експорт в Excel</button>
       </div>
@@ -251,25 +296,27 @@ export default function RotationRecap() {
 
       {/* ───────── Площи ───────── */}
       <div className="card">
-        {head('Площи по фирма и култура, дка', <span className="muted">основна култура: площ по правно основание{chosen.length ? ' · „Общо“ е за избраните култури' : ''}</span>)}
+        {head('Площи по фирма и култура, дка', <span className="muted">основна култура: площ по правно основание</span>)}
+        {areaT.bar}
         <table className="grid" style={{ minWidth: 980 }}>
-          <thead><tr><th>Фирма</th>{cols.map((c) => <th key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`} title={c.title}>{c.label}</th>)}<th className="num">Общо</th></tr></thead>
+          <thead><tr><th>{areaT.head('name')}</th>{AREA_COLS.map((c) => <th key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{areaT.head(c.key, c.label, c.title)}</th>)}<th className="num">{areaT.head('total')}</th></tr></thead>
           <tbody>
-            {groupsH.map((g) => {
+            {groupsA.map((g) => {
               const all = g.firms.flatMap((f) => f.main)
               return (
                 <Fragment key={g.label}>
-                  <tr className="grp-row"><td colSpan={cols.length + 2}>{g.label}</td></tr>
+                  <tr className="grp-row"><td colSpan={AREA_COLS.length + 2}>{g.label}</td></tr>
                   {g.firms.map((f) => (
-                    <tr key={f.key}><td>{f.name}</td>{cols.map((c) => { const v = colArea(f.main, c); return <td key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{v ? fmtDka(v) : <span className="empty">0</span>}</td> })}<td className="num"><strong>{fmtDka(rowTotal(f.main))}</strong></td></tr>
+                    <tr key={f.key}><td>{f.name}</td>{AREA_COLS.map((c) => { const v = colArea(f.main, c); return <td key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{v ? fmtDka(v) : <span className="empty">0</span>}</td> })}<td className="num"><strong>{fmtDka(totalArea(f.main))}</strong></td></tr>
                   ))}
-                  <tr className="sum-row"><td>Общо за групата</td>{cols.map((c) => <td key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{fmtDka(colArea(all, c))}</td>)}<td className="num">{fmtDka(rowTotal(all))}</td></tr>
+                  <tr className="sum-row"><td>{vis('Общо за групата', areaT.active)}</td>{AREA_COLS.map((c) => <td key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{fmtDka(colArea(all, c))}</td>)}<td className="num">{fmtDka(totalArea(all))}</td></tr>
                 </Fragment>
               )
             })}
-            <tr className="sum-row strong"><td>Общо за деклариране в ИСАК</td>{cols.map((c) => <td key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{fmtDka(colArea(mainAll, c))}</td>)}<td className="num">{fmtDka(rowTotal(mainAll))}</td></tr>
-            <tr><td>Втора култура</td>{cols.map((c) => { const v = colArea(secondAll, c); return <td key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{v ? fmtDka(v) : <span className="empty">0</span>}</td> })}<td className="num">{fmtDka(rowTotal(secondAll))}</td></tr>
-            <tr className="sum-row strong"><td>Общо за планиране и изпълнение</td>{cols.map((c) => <td key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{fmtDka(colArea(mainAll, c) + colArea(secondAll, c))}</td>)}<td className="num">{fmtDka(rowTotal(mainAll) + rowTotal(secondAll))}</td></tr>
+            {groupsA.length === 0 && <tr><td colSpan={AREA_COLS.length + 2} className="empty">Няма фирми по избраните филтри.</td></tr>}
+            <tr className="sum-row strong"><td>{vis('Общо за деклариране в ИСАК', areaT.active)}</td>{AREA_COLS.map((c) => <td key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{fmtDka(colArea(mainV, c))}</td>)}<td className="num">{fmtDka(totalArea(mainV))}</td></tr>
+            <tr><td>Втора култура</td>{AREA_COLS.map((c) => { const v = colArea(secondV, c); return <td key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{v ? fmtDka(v) : <span className="empty">0</span>}</td> })}<td className="num">{fmtDka(totalArea(secondV))}</td></tr>
+            <tr className="sum-row strong"><td>{vis('Общо за планиране и изпълнение', areaT.active)}</td>{AREA_COLS.map((c) => <td key={c.key} className={`num${c.enp ? ' cell-calc' : ''}`}>{fmtDka(colArea(mainV, c) + colArea(secondV, c))}</td>)}<td className="num">{fmtDka(totalArea(mainV) + totalArea(secondV))}</td></tr>
           </tbody>
         </table>
       </div>
@@ -278,13 +325,15 @@ export default function RotationRecap() {
       <div className="recap-two">
         <div className="card">
           {head('Екосхеми по фирма', <span className="muted">дял от общата площ; клетка в жълто = неспазен праг</span>)}
+          {ecoT.bar}
           <table className="grid" style={{ minWidth: 760 }}>
             <thead>
-              <tr><th rowSpan={2}>Фирма</th><th colSpan={4} className="th-group">ДЗЕС</th><th colSpan={4} className="th-group">ЕКОРОК</th></tr>
-              <tr><th className="num">I</th><th className="num">I+II</th><th className="num">III</th><th>Статус</th><th className="num">I</th><th className="num">I+II+III</th><th className="num">IV</th><th>Статус</th></tr>
+              <tr><th rowSpan={2}>{ecoT.head('name')}</th><th colSpan={4} className="th-group">ДЗЕС</th><th colSpan={4} className="th-group">ЕКОРОК</th></tr>
+              <tr><th className="num">{ecoT.head('dI', <>I</>)}</th><th className="num">{ecoT.head('dII', <>I+II</>)}</th><th className="num">{ecoT.head('dIII', <>III</>)}</th><th>{ecoT.head('dSt', <>Статус</>)}</th>
+                <th className="num">{ecoT.head('eI', <>I</>)}</th><th className="num">{ecoT.head('eIII', <>I+II+III</>)}</th><th className="num">{ecoT.head('eIV', <>IV</>)}</th><th>{ecoT.head('eSt', <>Статус</>)}</th></tr>
             </thead>
             <tbody>
-              {groupsH.map((g) => {
+              {groupsE.map((g) => {
                 const agg = computeCompany(itemsOf(g.firms.flatMap((f) => f.main)), effRule)
                 return (
                   <Fragment key={g.label}>
@@ -307,12 +356,13 @@ export default function RotationRecap() {
                       )
                     })}
                     <tr className="sum-row" title="Само информативно – екосхемите се проверяват по фирма">
-                      <td>Общо за групата</td><td className="num">{fmtPct(agg.I)}</td><td className="num">{fmtPct(agg.I_II)}</td><td className="num">{fmtPct(agg.III)}</td><td><Tag tone="info">информативно</Tag></td>
+                      <td>{vis('Общо за групата', ecoT.active)}</td><td className="num">{fmtPct(agg.I)}</td><td className="num">{fmtPct(agg.I_II)}</td><td className="num">{fmtPct(agg.III)}</td><td><Tag tone="info">информативно</Tag></td>
                       <td className="num">{fmtPct(agg.I)}</td><td className="num">{fmtPct(agg.I_II_III)}</td><td className="num">{fmtPct(agg.IV)}</td><td />
                     </tr>
                   </Fragment>
                 )
               })}
+              {groupsE.length === 0 && <tr><td colSpan={9} className="empty">Няма фирми по избраните филтри.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -376,10 +426,12 @@ export default function RotationRecap() {
       {/* ───────── ЕНП ───────── */}
       <div className="card">
         {head('ЕНП по фирма', <span className="muted">справочно · необходимо {fmtPct(effRule.enp_min)} от общата площ</span>)}
+        {enpT.bar}
         <table className="grid" style={{ minWidth: 820 }}>
-          <thead><tr><th>Фирма</th><th className="num">Обща площ</th><th className="num">НПП</th><th className="num">Люцерна</th><th className="num">Междинни</th><th className="num">Общо ЕНП</th><th className="num">Дял</th><th className="num">Необходимо</th><th className="num">Разлика</th></tr></thead>
+          <thead><tr><th>{enpT.head('name')}</th><th className="num">{enpT.head('total')}</th><th className="num">{enpT.head('npp')}</th><th className="num">{enpT.head('lu')}</th><th className="num">Междинни</th>
+            <th className="num">{enpT.head('enp')}</th><th className="num">{enpT.head('share')}</th><th className="num">{enpT.head('need')}</th><th className="num">{enpT.head('diff')}</th></tr></thead>
           <tbody>
-            {groupsH.map((g) => (
+            {groupsN.map((g) => (
               <Fragment key={g.label}>
                 <tr className="grp-row"><td colSpan={9}>{g.label}</td></tr>
                 {g.firms.map((f) => { const r = f.recap; return (
@@ -390,8 +442,9 @@ export default function RotationRecap() {
                 ) })}
               </Fragment>
             ))}
-            {(() => { const r = computeCompany(itemsOf(mainAll), effRule); return (
-              <tr className="sum-row strong"><td>Общо</td><td className="num">{fmtDka(r.total)}</td><td className="num">{fmtDka(colArea(mainAll, AREA_COLS[6]))}</td><td className="num">{fmtDka(colArea(mainAll, AREA_COLS[7]))}</td><td className="num">—</td>
+            {groupsN.length === 0 && <tr><td colSpan={9} className="empty">Няма фирми по избраните филтри.</td></tr>}
+            {(() => { const mv = enpT.active ? enpT.view.flatMap((f) => f.main) : mainAll; const r = computeCompany(itemsOf(mv), effRule); return (
+              <tr className="sum-row strong"><td>{vis('Общо', enpT.active)}</td><td className="num">{fmtDka(r.total)}</td><td className="num">{fmtDka(colArea(mv, AREA_COLS[6]))}</td><td className="num">{fmtDka(colArea(mv, AREA_COLS[7]))}</td><td className="num">—</td>
                 <td className="num">{fmtDka(r.enpArea)}</td><td className="num">{r.total > 0 ? fmtPct(r.enpShare) : '—'}</td><td className="num">{fmtDka(Math.round(r.enpNeeded * 100) / 100)}</td><td className="num">{fmtDka(Math.round(r.enpDiff * 100) / 100)}</td></tr>
             ) })()}
           </tbody>
@@ -401,11 +454,13 @@ export default function RotationRecap() {
       {/* ───────── Стопански бази ───────── */}
       <div className="card">
         {head('По стопански бази', <span className="muted">засята площ на основната култура, дка</span>)}
+        {baseT.bar}
         <table className="grid" style={{ minWidth: 820 }}>
-          <thead><tr><th>Стопанска база</th>{BASE_COLS.map((c) => <th key={c.crop} className="num">{c.label}</th>)}<th className="num">Общо</th></tr></thead>
+          <thead><tr><th>{baseT.head('name')}</th>{BASE_COLS.map((c) => <th key={c.crop} className="num">{baseT.head(c.crop)}</th>)}<th className="num">{baseT.head('total')}</th></tr></thead>
           <tbody>
-            {baseNames.map((b) => <tr key={b}><td>{b}</td>{BASE_COLS.map((c) => <td key={c.crop} className="num">{fmtDka(baseArea(b, c.crop))}</td>)}<td className="num"><strong>{fmtDka(baseTotal(b))}</strong></td></tr>)}
-            <tr className="sum-row strong"><td>Общо</td>{BASE_COLS.map((c) => <td key={c.crop} className="num">{fmtDka(baseArea(null, c.crop))}</td>)}<td className="num">{fmtDka(baseTotal(null))}</td></tr>
+            {baseT.view.map((b) => <tr key={b.name}><td>{b.name}</td>{b.v.map((v, i) => <td key={i} className="num">{fmtDka(v)}</td>)}<td className="num"><strong>{fmtDka(b.total)}</strong></td></tr>)}
+            {baseT.view.length === 0 && <tr><td colSpan={BASE_COLS.length + 2} className="empty">Няма бази по избраните филтри.</td></tr>}
+            <tr className="sum-row strong"><td>{vis('Общо', baseT.active)}</td>{BASE_COLS.map((c, i) => <td key={c.crop} className="num">{fmtDka(baseSum(i))}</td>)}<td className="num">{fmtDka(baseT.view.reduce((a, r) => a + r.total, 0))}</td></tr>
           </tbody>
         </table>
         <table className="grid" style={{ minWidth: 0, marginTop: 12 }}>
