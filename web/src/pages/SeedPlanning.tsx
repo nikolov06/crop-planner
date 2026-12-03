@@ -9,15 +9,27 @@ import { bold, downloadXlsx, red, type Cell } from '../lib/xlsx'
 import { useConfirm } from '../lib/confirm'
 import SeedImport from './SeedImport'
 import { HERB_TECHS, OIL_TYPES, herbLabel, planMatchAll, sortForPlan, type Breeder } from '../lib/seedtech'
+import { parseNumFilter } from '../lib/colfilter'
 import { GROUP_MODES, buildGroups, isGroupMode, qtyText, totals as groupTotals, type Group, type GroupMode, type ItemQty, type Totals } from '../lib/seedgroup'
 
 // филтрите и групирането се помнят в браузъра на потребителя
 const VIEW_KEY = 'crop-planner.seeds.view.v1'
-type SavedView = { q: string; cropF: string; companyF: string; baseF: string; onlyEmpty: boolean; planF: string; oilF: string; herbF: string; breederF: string; group: GroupMode }
+type SavedView = { q: string; cropF: string; companyF: string; baseF: string; onlyEmpty: boolean; planF: string; oilF: string; herbF: string; breederF: string; group: GroupMode; colF: Record<string, string> }
 function loadView(): Partial<SavedView> {
   try { const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}'); return v && typeof v === 'object' ? v : {} } catch { return {} }
 }
 const str = (x: unknown) => (typeof x === 'string' ? x : '')
+const strMap = (x: unknown): Record<string, string> =>
+  x && typeof x === 'object' ? Object.fromEntries(Object.entries(x as Record<string, unknown>).filter(([, v]) => typeof v === 'string' && v !== '')) as Record<string, string> : {}
+
+// филтър във всяка колона: избор от стойностите (select), текст (name) или числово условие (num: „>100“, „100-200“, „празно“)
+type ColKind = 'name' | 'select' | 'num'
+const COL_KIND: Record<string, ColKind> = {
+  name: 'name', company: 'select', base: 'select', crop: 'select', potential: 'select', variety: 'select', oil: 'select', herb: 'select',
+  breeder: 'select', repro: 'select', origin: 'select',
+  area: 'num', tkw: 'num', germ: 'num', gsm: 'num', seeds: 'num', rate: 'num', need: 'num', withov: 'num', price: 'num', value: 'num', eurda: 'num',
+}
+const POT_RANK: Record<string, number> = { 'лоша': 1, 'средна': 2, 'добра': 3, 'много добра': 4 }
 
 type LastImport = { import_id: string; created_at: string; rows_applied: number; file_name: string | null }
 
@@ -101,13 +113,14 @@ export default function SeedPlanning() {
   const [oilF, setOilF] = useState(str(saved.oilF))
   const [herbF, setHerbF] = useState(str(saved.herbF))
   const [breederF, setBreederF] = useState(str(saved.breederF))
+  const [colF, setColF] = useState<Record<string, string>>(strMap(saved.colF))
   const [group, setGroup] = useState<GroupMode>(isGroupMode(saved.group) ? saved.group : 'none')
   const [closedG, setClosedG] = useState<Set<string>>(new Set())
   const [breeders, setBreeders] = useState<Breeder[]>([])
   useEffect(() => {
-    const v: SavedView = { q, cropF, companyF, baseF, onlyEmpty, planF, oilF, herbF, breederF, group }
+    const v: SavedView = { q, cropF, companyF, baseF, onlyEmpty, planF, oilF, herbF, breederF, group, colF }
     try { localStorage.setItem(VIEW_KEY, JSON.stringify(v)) } catch { /* без localStorage */ }
-  }, [q, cropF, companyF, baseF, onlyEmpty, planF, oilF, herbF, breederF, group])
+  }, [q, cropF, companyF, baseF, onlyEmpty, planF, oilF, herbF, breederF, group, colF])
   const [bulkPlan, setBulkPlan] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set())
 
@@ -198,6 +211,58 @@ export default function SeedPlanning() {
     [withRepro && b.reproduction_id != null ? reproById.get(b.reproduction_id) : null, originByBatch.get(b.batch_id),
       b.tkw_g ? `МХЗ ${fmtMaybe(b.tkw_g)} г` : null, b.germination_pct ? `кълняемост ${fmtMaybe(b.germination_pct)}%` : null].filter(Boolean).join(' · ') || 'без данни'
 
+  // стойности на БЗС по колона – за филтрите в колоните (както се виждат в таблицата)
+  const selVals = (p: Planting, k: string): string[] => {
+    const rows = seedsByPlanting.get(p.planting_id) ?? []
+    const vs = rows.map((r) => varById.get(r.variety_id))
+    switch (k) {
+      case 'company': return uniq([p.company_name])
+      case 'base': return uniq([p.farm_base_name])
+      case 'crop': return uniq([p.crop_name])
+      case 'potential': return uniq([p.potential_name])
+      case 'variety': return uniq(vs.map((v) => v?.name))
+      case 'oil': return uniq(vs.map((v) => v?.oil_type))
+      case 'herb': return uniq(vs.map((v) => herbLabel(v?.herbicide_tech)))
+      case 'breeder': return breedersOf(p)
+      case 'repro': return uniq(rows.map((r) => { const b = r.batch_id ? batchById.get(r.batch_id) : undefined; return b?.reproduction_id != null ? reproById.get(b.reproduction_id) : null }))
+      case 'origin': return uniq(rows.map((r) => r.seed_origin))
+      default: return []
+    }
+  }
+  const numVal = (p: Planting, k: string): number | null => {
+    const ls = linesByPlanting.get(p.planting_id)
+    const l0 = ls?.[0], c = l0?.calc
+    const crop = cropById.get(p.crop_id)
+    const single = (ls?.length ?? 0) === 1
+    const s = sumFor(ls)
+    switch (k) {
+      case 'area': return p.planted_area_da
+      case 'tkw': return c?.tkw ?? null
+      case 'germ': return c?.germ ?? null
+      case 'gsm': return l0 && crop?.seeding_method === 'solid' ? Number(l0.ps.target_rate) : null
+      case 'seeds': return single && c?.totalSeedsM2 != null ? c.totalSeedsM2 : null
+      case 'rate': return !l0 || !single ? null : crop?.order_unit === 'kg' ? (c?.kgDa ?? null) : crop?.seeding_method === 'solid' ? (c?.kgDaInfo ?? null) : Number(l0.ps.target_rate)
+      case 'need': return s?.need ?? null
+      case 'withov': return s?.withOverage ?? null
+      case 'price': return l0?.price?.price ?? null
+      case 'value': return s?.value ?? null
+      case 'eurda': return s?.value != null && (p.planted_area_da ?? 0) > 0 ? s.value / (p.planted_area_da as number) : null
+      default: return null
+    }
+  }
+  const colOpts = useMemo(() => {
+    const m: Record<string, string[]> = {}
+    for (const [k, kind] of Object.entries(COL_KIND)) {
+      if (kind !== 'select') continue
+      const set = new Set<string>()
+      for (const p of plantings) for (const v of selVals(p, k)) set.add(v)
+      m[k] = Array.from(set).sort((a, b) => (k === 'potential' ? (POT_RANK[a] ?? 9) - (POT_RANK[b] ?? 9) : a.localeCompare(b, 'bg')))
+    }
+    return m
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plantings, seedsByPlanting, varById, batchById, reproById, breederName])
+  const activeColF = Object.entries(colF).filter(([, v]) => v.trim() !== '')
+
   const opts = useMemo(() => {
     const u = (f: (p: Planting) => string | null) =>
       Array.from(new Set(plantings.map(f).filter((x): x is string => !!x))).sort((a, b) => a.localeCompare(b, 'bg'))
@@ -219,10 +284,16 @@ export default function SeedPlanning() {
       const brs = breedersOf(p)
       if (!anyToken(breederF, (t) => (t === EMPTY ? brs.length === 0 : brs.includes(t)))) return false
       if (n && !p.field_name.toLowerCase().includes(n)) return false
+      for (const [k, v] of activeColF) {
+        const kind = COL_KIND[k]
+        if (kind === 'name') { if (!p.field_name.toLowerCase().includes(v.trim().toLowerCase())) return false }
+        else if (kind === 'select') { const vals = selVals(p, k); if (!anyToken(v, (t) => (t === EMPTY ? vals.length === 0 : vals.includes(t)))) return false }
+        else { const f = parseNumFilter(v); if (f && !f(numVal(p, k))) return false }
+      }
       return true
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plantings, q, cropF, companyF, baseF, onlyEmpty, seedsByPlanting, planF, oilF, herbF, breederF, varById, breederName])
+  }, [plantings, q, cropF, companyF, baseF, onlyEmpty, seedsByPlanting, planF, oilF, herbF, breederF, varById, breederName, colF, linesByPlanting, batchById, reproById])
 
   // ---- избор ----
   const selected = plantings.filter((p) => sel.has(p.planting_id))
@@ -720,6 +791,21 @@ export default function SeedPlanning() {
               {vis('rate') && <th className="num">Норма</th>}
               {vis('need') && <th className="num" title="Без преразход">Нужда</th>}{vis('withov') && <th className="num" title="Нужда × (1 + преразход %) – от нея е заявката">С преразход</th>}
               {vis('price') && <th className="num" title="Избраната оферта за сорта и сезона">Цена</th>}{vis('value') && <th className="num" title="С преразход × цена">Стойност EUR</th>}{vis('eurda') && <th className="num">EUR/дка</th>}
+            </tr>
+            <tr className="filter-row">
+              <th>{activeColF.length > 0 && <button type="button" className="reset-btn" title="Изчисти филтрите в колоните" aria-label="Изчисти филтрите в колоните" onClick={() => setColF({})}>✕</button>}</th>
+              <th><input className="input fi" placeholder="Филтър" value={colF.name ?? ''} onChange={(e) => setColF({ ...colF, name: e.target.value })} aria-label="Филтър Наименование" /></th>
+              {pickerItems.filter((i) => vis(i.key)).map((i) => (
+                <th key={i.key} className={COL_KIND[i.key] === 'num' ? 'num' : ''}>
+                  {COL_KIND[i.key] === 'select'
+                    ? <MultiFilter value={colF[i.key] ?? ''} onChange={(v) => setColF({ ...colF, [i.key]: v })} ariaLabel={`Филтър ${i.label}`}
+                        specials={[{ value: EMPTY, label: '— празно —' }]}
+                        options={(colOpts[i.key] ?? []).map((v) => ({ value: v, label: i.key === 'crop' ? cropLabel(v) : v }))} />
+                    : <input className="input fi" placeholder=">0, 10-20" title="Число, >100, <50, 100-200, „празно“" value={colF[i.key] ?? ''}
+                        onChange={(e) => setColF({ ...colF, [i.key]: e.target.value })} aria-label={`Филтър ${i.label}`}
+                        style={colF[i.key] && !parseNumFilter(colF[i.key]) ? { borderColor: 'var(--danger, #c0392b)' } : undefined} />}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
