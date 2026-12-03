@@ -71,7 +71,7 @@ export default function SeedPlanning() {
   const colPrefs = useHiddenCols('seeds')
   const vis = colPrefs.vis
   const pickerItems = [
-    { key: 'company', label: 'Фирма' }, { key: 'base', label: 'Стопанска база' }, { key: 'crop', label: 'Култура' }, { key: 'area', label: 'Площ, дка' },
+    { key: 'company', label: 'Фирма' }, { key: 'base', label: 'Стопанска база' }, { key: 'crop', label: 'Култура' }, { key: 'area', label: 'Площ, дка' }, { key: 'potential', label: 'Потенциал' },
     { key: 'variety', label: 'Сорт / хибрид' }, { key: 'oil', label: 'Масло (хибрид)' }, { key: 'herb', label: 'Херб. техн. (хибрид)' }, { key: 'breeder', label: 'Селекционер' }, { key: 'repro', label: 'Размножение' }, { key: 'origin', label: 'Произход' },
     { key: 'tkw', label: 'МХЗ, г' }, { key: 'germ', label: 'Кълняемост, %' }, { key: 'gsm', label: 'Кълняеми/м²' }, { key: 'seeds', label: 'Семена/м²' },
     { key: 'rate', label: 'Норма' }, { key: 'need', label: 'Нужда' }, { key: 'withov', label: 'С преразход' },
@@ -421,15 +421,15 @@ export default function SeedPlanning() {
   const qtyUnit = (packs: boolean) => <span className="muted"> {packs ? 'торби' : 'т'}</span>
 
   function exportXlsx() {
-    const headers = ['БЗС', 'Фирма', 'Стопанска база', 'Култура', 'Площ, дка', 'Планирана технология', 'Сорт / хибрид', 'Тип масло (хибрид)', 'Херб. техн. (хибрид)', 'Селекционер', 'Добавка', 'Размножение', 'Произход',
+    const headers = ['БЗС', 'Фирма', 'Стопанска база', 'Култура', 'Потенциал', 'Площ, дка', 'Планирана технология', 'Сорт / хибрид', 'Тип масло (хибрид)', 'Херб. техн. (хибрид)', 'Селекционер', 'Добавка', 'Размножение', 'Произход',
       'МХЗ, г', 'Кълняемост, %', 'Кълняеми/м²', 'Семена/м²', 'Норма', 'Ед. норма', 'Ръчна норма', 'Преразход, %', 'Нужда', 'С преразход', 'Ед. количество',
       'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'EUR/дка', 'Забележка']
     const rowsFor = (p: Planting): Cell[][] => {
       const out: Cell[][] = []
       const crop = cropById.get(p.crop_id)
       const ls = linesByPlanting.get(p.planting_id) ?? []
-      const head: Cell[] = [p.field_name, p.company_name, p.farm_base_name, p.crop_name]
-      if (ls.length === 0 || !crop) { out.push([...head, p.planted_area_da, p.planned_oil_type ?? null, ...Array(headers.length - 6).fill(null)]); return out }
+      const head: Cell[] = [p.field_name, p.company_name, p.farm_base_name, p.crop_name, p.potential_name ?? null]
+      if (ls.length === 0 || !crop) { out.push([...head, p.planted_area_da, p.planned_oil_type ?? null, ...Array(headers.length - head.length - 2).fill(null)]); return out }
       for (const l of ls) {
         const b = l.ps.batch_id ? batchById.get(l.ps.batch_id) : undefined
         const kg = crop.order_unit === 'kg'
@@ -507,6 +507,7 @@ export default function SeedPlanning() {
                   {vis('base') && (<td>{p.farm_base_name ?? <span className="empty">—</span>}</td>)}
                   {vis('crop') && (<td><span className="crop crop-main"><span className="dot" style={{ background: cropColor(p.crop_name) }} />{cropLabel(p.crop_name)}</span></td>)}
                   {vis('area') && (<td className="num">{fmtArea(p.planted_area_da)}</td>)}
+                  {vis('potential') && (<td>{p.potential_name ?? <span className="empty">—</span>}</td>)}
                   {vis('variety') && (<td>{pm === 'mismatch' && <span className="chip warn" style={{ marginRight: 4 }} title={`Планирано ${p.planned_oil_type}, хибридът е ${oils.join(', ')}`}>не отговаря на плана ({p.planned_oil_type})</span>}{r0 ? <>{v0?.name ?? '—'}{r0.addon ? <span className="muted"> + {r0.addon}</span> : null}{rows.length > 1 && <> <span className="chip" title="Няколко сорта на това БЗС – редакцията в клетка е само за БЗС с един сорт">+{rows.length - 1}</span></>}</> : <span className="empty">—</span>}</td>)}
                   {vis('oil') && (<td>{oils.length ? oils.join(', ') : <span className="empty">—</span>}</td>)}
                   {vis('herb') && (<td>{herbs.length ? herbs.map((h) => herbLabel(h)).join(', ') : <span className="empty">—</span>}</td>)}
@@ -712,7 +713,7 @@ export default function SeedPlanning() {
             <tr>
               <th style={{ width: 36 }}><input type="checkbox" aria-label="Избери всички показани" checked={allShownSelected} onChange={toggleAll} /></th>
               <th>Наименование<ColumnPicker items={pickerItems} hidden={colPrefs.hidden} onToggle={colPrefs.toggle} onShowAll={colPrefs.showAll} /></th>
-              {vis('company') && <th>Фирма</th>}{vis('base') && <th>База</th>}{vis('crop') && <th>Култура</th>}{vis('area') && <th className="num">Площ, дка</th>}
+              {vis('company') && <th>Фирма</th>}{vis('base') && <th>База</th>}{vis('crop') && <th>Култура</th>}{vis('area') && <th className="num">Площ, дка</th>}{vis('potential') && <th>Потенциал</th>}
               {vis('variety') && <th>Сорт / хибрид</th>}{vis('oil') && <th title="Тип масло на назначения хибрид">Масло</th>}{vis('herb') && <th title="Хербицидна технология на назначения хибрид">Херб. техн.</th>}{vis('breeder') && <th title="Селекционер на назначения хибрид (от сорта)">Селекционер</th>}{vis('repro') && <th>Размножение</th>}{vis('origin') && <th>Произход</th>}
               {vis('tkw') && <th className="num" title="Маса на 1000 семена">МХЗ, г</th>}{vis('germ') && <th className="num">Кълн., %</th>}
               {vis('gsm') && <th className="num" title="Кълняеми семена/м² (норма за житни и рапица)">Кълн./м²</th>}{vis('seeds') && <th className="num" title="Брой семена/м² = CEILING(кълняеми ÷ кълняемост)">Сем./м²</th>}
