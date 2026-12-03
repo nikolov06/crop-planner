@@ -3,10 +3,10 @@
 // Без React и без Supabase – за да се тества с node --test.
 
 export type OilType = 'Lin' | 'HO'
-export type HerbTech = 'CLP' | 'CL' | 'SX' | 'CONV'
+export type HerbTech = 'CLP' | 'CL' | 'SX' | 'CONV' | 'AIR'
 export const OIL_TYPES: OilType[] = ['Lin', 'HO']
-export const HERB_TECHS: HerbTech[] = ['CLP', 'CL', 'SX', 'CONV']
-export const HERB_LABEL: Record<HerbTech, string> = { CLP: 'CLP', CL: 'CL', SX: 'SX', CONV: 'Конвенционален' }
+export const HERB_TECHS: HerbTech[] = ['CLP', 'CL', 'SX', 'CONV', 'AIR']
+export const HERB_LABEL: Record<HerbTech, string> = { CLP: 'CLP', CL: 'CL', SX: 'SX', CONV: 'Конвенционален', AIR: 'A.I.R.' }
 export const herbLabel = (h: string | null | undefined) => (h ? HERB_LABEL[h as HerbTech] ?? h : null)
 
 /** Само слънчогледът има автоматично разпознаване; за другите култури полетата се попълват ръчно. */

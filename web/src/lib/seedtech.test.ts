@@ -162,3 +162,9 @@ test('рекапитулация по селекционер: сортът су�
   assert.deepEqual(withBase.children[1].children.map((b) => [b.label, b.order.packs]), [['Б1', 3], ['Б2', 1]])
   assert.deepEqual(withBase.order, byBase.order)
 })
+
+test('A.I.R.: етикет и в списъка на технологиите', async () => {
+  const m = await import('./seedtech.ts')
+  assert.equal(m.herbLabel('AIR'), 'A.I.R.')
+  assert.ok(m.HERB_TECHS.includes('AIR'))
+})
