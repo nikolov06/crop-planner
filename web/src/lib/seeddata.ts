@@ -28,6 +28,8 @@ export type PSeed = {
   tkw_g?: number | null
   germination_pct?: number | null
   rate_kg_da_manual?: number | null
+  /** 'plan' (планиране) | 'agrovir' (история от AgroVIR, без норма) – преди миграция 20261203140000 липсва */
+  source?: string
 }
 export type Repro = { reproduction_id: number; name: string }
 export type Season = { season_id: number; label: string; is_current: boolean; year_end: number }
@@ -68,7 +70,7 @@ export async function loadSeedData(seasonId: number) {
   for (const p of plantings) p.planned_oil_type = planned.get(p.planting_id) ?? null
   const ids = new Set(plantings.map((p) => p.planting_id))
   const pseeds = (await fetchAll<PSeed>((f, t) => supabase.from('planting_seed').select('*').order('planting_seed_id').range(f, t)))
-    .filter((s) => ids.has(s.planting_id))
+    .filter((s) => ids.has(s.planting_id) && (s.source ?? 'plan') === 'plan') // историята от AgroVIR не е план
   const prices = await loadSeedPrices(seasonId)
   const breeders = await loadBreeders()
   return { crops, varieties, batches, repros, plantings, pseeds, breeders, ...prices }
