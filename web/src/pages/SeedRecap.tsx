@@ -1,13 +1,14 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { cropLabel } from '../lib/format'
-import { MultiFilter, anyToken } from '../lib/multifilter'
+import { useTable } from '../lib/tablehead'
+import type { ColDef } from '../lib/tablefilter'
 import { type Crop, type SeedPrice } from '../lib/seedcalc'
 import { loadSeasons, loadSeedData, rateForAvg, rateUnitOf, seedLine, type Planting, type Season, type SeedLine } from '../lib/seeddata'
-import { RECAP_GROUPS, breederTotals, buildSeedRecap, buildSeedRecapByBreeder, cropTotals, oilSubtotals, orderLines, type Qty, type RecapGroup, type RecapInput, type RecapNode } from '../lib/seedrecap'
+import { RECAP_GROUPS, breederTotals, buildSeedRecap, buildSeedRecapByBreeder, cropTotals, oilSubtotals, orderLines, type BreederTotal, type Qty, type RecapGroup, type RecapInput, type RecapNode } from '../lib/seedrecap'
 
 const GROUP_KEY = 'crop-planner.seedrecap.group.v1'
 const loadGroup = (): RecapGroup => { try { const v = localStorage.getItem(GROUP_KEY); return RECAP_GROUPS.some((g) => g.value === v) ? (v as RecapGroup) : 'base' } catch { return 'base' } }
-import { OIL_TYPES, herbLabel, planMatch } from '../lib/seedtech'
+import { herbLabel, planMatch } from '../lib/seedtech'
 import { bold, downloadXlsxBook, red, type Cell } from '../lib/xlsx'
 
 // Рекапитулация / заявка за семена: База → Култура → Сорт (фирмата е филтър – заявката е по база).
@@ -28,7 +29,9 @@ function QtyText({ q, packsDigits }: { q: Qty; packsDigits: 0 | 1 }) {
 }
 
 type Row = { p: Planting; crop: Crop; line: SeedLine; variety: string; oil: string | null; herb: string | null; breeder: string | null }
-const EMPTY = '__empty'
+/** ред на заявката Сорт × База (листо на дървото по база) – филтрите и сортирането са на това ниво */
+type Leaf = { base: string; crop: string; v: RecapNode }
+const visKey = (base: string, varietyId: string) => `${base}\u0001${varietyId}`
 
 /** червен маркер „липсват данни“ (какво точно – в подсказката) */
 function Missing({ n, total, what }: { n: number; total?: number; what: string[] }) {
@@ -46,11 +49,6 @@ export default function SeedRecap() {
   const [noSeed, setNoSeed] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [companyF, setCompanyF] = useState('')
-  const [baseF, setBaseF] = useState('')
-  const [cropF, setCropF] = useState('')
-  const [oilF, setOilF] = useState('') // по типа масло на ХИБРИДА (какво реално ще се засее)
-  const [breederF, setBreederF] = useState('')
   const [closed, setClosed] = useState<Set<string>>(new Set())
   const [grp, setGrp] = useState<RecapGroup>(loadGroup)
   useEffect(() => { try { localStorage.setItem(GROUP_KEY, grp) } catch { /* без localStorage */ } }, [grp])
@@ -88,27 +86,76 @@ export default function SeedRecap() {
     return () => { off = true }
   }, [seasonId])
 
-  const opts = useMemo(() => {
-    const u = (f: (r: Row) => string | null) => Array.from(new Set(rows.map(f).filter((x): x is string => !!x))).sort((a, b) => a.localeCompare(b, 'bg'))
-    return { companies: u((r) => r.p.company_name), bases: u((r) => r.p.farm_base_name), crops: u((r) => r.p.crop_name), breeders: u((r) => r.breeder) }
-  }, [rows])
-
-  const filtered = useMemo(() => rows.filter((r) =>
-    anyToken(companyF, (t) => r.p.company_name === t) && anyToken(baseF, (t) => r.p.farm_base_name === t) && anyToken(cropF, (t) => r.p.crop_name === t)
-    && anyToken(oilF, (t) => (t === EMPTY ? !r.oil : r.oil === t))
-    && anyToken(breederF, (t) => (t === EMPTY ? !r.breeder : r.breeder === t))), [rows, companyF, baseF, cropF, oilF, breederF])
-
-  const inputs: RecapInput[] = useMemo(() => filtered.map((r) => ({
+  const allInputs: RecapInput[] = useMemo(() => rows.map((r) => ({
     company: r.p.company_name ?? '—', base: r.p.farm_base_name ?? '— без база', crop: r.p.crop_name,
     varietyId: r.line.ps.variety_id, variety: r.variety, unit: r.line.unit,
     area: Number(r.line.ps.area_da), rate: rateForAvg(r.crop, r.line), rateUnit: rateUnitOf(r.crop),
     need: r.line.need, withOverage: r.line.withOverage, missingWhat: r.line.calc.missingWhat,
     oil: r.oil, herb: r.herb, planned: r.p.planned_oil_type ?? null, breeder: r.breeder,
-  })), [filtered])
+  })), [rows])
+  // филтрите само скриват цели редове Сорт × База: закръглянето до торба не се променя, групите сумират видимите
+  const fullTree = useMemo(() => buildSeedRecap(allInputs, prices), [allInputs, prices])
+  const leaves = useMemo<Leaf[]>(() => fullTree.children.flatMap((b) => b.children.flatMap((c) => c.children.map((v) => ({ base: b.label, crop: c.label, v })))), [fullTree])
+  const cols = useMemo<ColDef<Leaf>[]>(() => {
+    const q = (f: (v: RecapNode) => Qty) => (l: Leaf) => (l.v.noQty ? null : l.v.unit === 'packs' ? f(l.v).packs : f(l.v).t)
+    return [
+      { key: 'base', label: 'База', kind: 'text', get: (l) => l.base },
+      { key: 'crop', label: 'Култура', kind: 'text', get: (l) => l.crop, fmt: cropLabel },
+      { key: 'variety', label: 'Сорт', kind: 'text', get: (l) => l.v.label },
+      { key: 'breeder', label: 'Селекционер', kind: 'text', get: (l) => l.v.breeder ?? null },
+      { key: 'oil', label: 'Масло', kind: 'text', get: (l) => l.v.oil ?? null },
+      { key: 'herb', label: 'Херб. техн.', kind: 'text', get: (l) => herbLabel(l.v.herb) },
+      { key: 'company', label: 'Фирми', kind: 'text', get: (l) => l.v.companies ?? [] },
+      { key: 'n', label: 'БЗС', kind: 'num', get: (l) => l.v.n },
+      { key: 'area', label: 'дка', kind: 'num', get: (l) => l.v.area },
+      { key: 'rate', label: 'Ср. норма', kind: 'num', get: (l) => l.v.avgRate },
+      { key: 'need', label: 'Нужда', kind: 'num', get: q((v) => v.need) },
+      { key: 'ov', label: 'С преразход', kind: 'num', get: q((v) => v.withOverage) },
+      { key: 'order', label: 'За заявка', kind: 'num', get: q((v) => v.order) },
+      { key: 'supplier', label: 'Доставчик', kind: 'text', get: (l) => l.v.price?.supplier ?? null },
+      { key: 'price', label: 'Цена', kind: 'num', get: (l) => l.v.price?.price ?? null },
+      { key: 'value', label: 'Стойност EUR', kind: 'num', get: (l) => (l.v.unitMismatch ? null : l.v.value) },
+      { key: 'perda', label: 'EUR/дка', kind: 'num', get: (l) => (l.v.value != null && l.v.area > 0 && !l.v.priceMissing ? l.v.value / l.v.area : null) },
+    ]
+  }, [])
+  const tbl = useTable('seedrecap', cols, leaves)
+  const visible = useMemo(() => new Set(tbl.view.map((l) => visKey(l.base, l.v.key))), [tbl.view])
+  const inputs = useMemo(() => allInputs.filter((i) => visible.has(visKey(i.base, i.varietyId))), [allInputs, visible])
+  const filtered = useMemo(() => rows.filter((r) => visible.has(visKey(r.p.farm_base_name ?? '— без база', r.line.ps.variety_id))), [rows, visible])
   const tree = useMemo(() => buildSeedRecap(inputs, prices), [inputs, prices])
   const byBreeder = useMemo(() => breederTotals(tree), [tree])
+  // сортиране на ниво сорт: групите (база, култура, селекционер) остават по азбуката, сортовете в тях – по избраната колона
+  const sorted = tbl.state.sort != null
+  const rank = useMemo(() => {
+    const m = new Map<string, number>()
+    tbl.view.forEach((l, i) => { const k = visKey(l.base, l.v.key); if (!m.has(k)) m.set(k, i); if (!m.has(l.v.key)) m.set(l.v.key, i) })
+    return m
+  }, [tbl.view])
+  const resort = (n: RecapNode, base: string | null): RecapNode => {
+    if (n.level === 'variety') return n
+    const b = n.level === 'base' ? n.label : base
+    const kids = n.children.map((c) => resort(c, b))
+    const r = (x: RecapNode) => rank.get(b != null ? visKey(b, x.key) : x.key) ?? 0
+    if (kids[0]?.level === 'variety') kids.sort((x, y) => r(x) - r(y))
+    return { ...n, children: kids }
+  }
   // на екрана: по база (заявката) или по селекционер; Excel „Заявка“ и сумите са винаги от дървото по база
-  const shownTree = useMemo(() => (grp === 'base' ? tree : buildSeedRecapByBreeder(inputs, prices, grp === 'breeder_base')), [grp, tree, inputs, prices])
+  const shownTree = useMemo(() => {
+    const t = grp === 'base' ? tree : buildSeedRecapByBreeder(inputs, prices, grp === 'breeder_base')
+    return sorted ? resort(t, null) : t
+  }, [grp, tree, inputs, prices, sorted, rank]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // по селекционер / по фирма: от видимите редове на заявката, със свои филтри по колони
+  const brCols = useMemo<ColDef<BreederTotal>[]>(() => [
+    { key: 'breeder', label: 'Селекционер', kind: 'text', get: (b) => b.breeder },
+    { key: 'varieties', label: 'Сортове', kind: 'num', get: (b) => b.varieties },
+    { key: 'bzs', label: 'БЗС', kind: 'num', get: (b) => b.bzs },
+    { key: 'area', label: 'дка', kind: 'num', get: (b) => b.area },
+    { key: 'order', label: 'За заявка', kind: 'num', get: (b) => b.order.packs || b.order.t || null },
+    { key: 'value', label: 'Стойност EUR', kind: 'num', get: (b) => b.value },
+    { key: 'perda', label: 'EUR/дка', kind: 'num', get: (b) => (b.value != null && !b.priceMissing && b.area > 0 ? b.value / b.area : null) },
+  ], [])
+  const brT = useTable('seedrecap.breeder', brCols, byBreeder)
 
   // по фирма – само за информация (заявката е по база, затова тук няма „За заявка“).
   // Стойност = „С преразход“ на БЗС × цената на избраната оферта (без закръгляне до торба).
@@ -129,12 +176,28 @@ export default function SeedRecap() {
     }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'bg'))
   }, [filtered])
+  type CRow = (typeof byCompany)[number]
+  const coCols = useMemo<ColDef<CRow>[]>(() => [
+    { key: 'name', label: 'Фирма', kind: 'text', get: ([k]) => k },
+    { key: 'n', label: 'Редове', kind: 'num', get: ([, x]) => x.n },
+    { key: 'area', label: 'дка', kind: 'num', get: ([, x]) => x.area },
+    { key: 'need', label: 'Нужда', kind: 'num', get: ([, x]) => x.need.packs || x.need.t || null },
+    { key: 'ov', label: 'С преразход', kind: 'num', get: ([, x]) => x.ov.packs || x.ov.t || null },
+    { key: 'value', label: 'Стойност EUR', kind: 'num', get: ([, x]) => (x.anyValue ? x.value : null) },
+    { key: 'perda', label: 'EUR/дка', kind: 'num', get: ([, x]) => (x.anyValue && !x.noPrice && !x.missing && x.area > 0 ? x.value / x.area : null) },
+  ], [])
+  const coT = useTable('seedrecap.company', coCols, byCompany)
 
   const seasonLabel = seasons.find((s) => s.season_id === seasonId)?.label ?? ''
   const toggle = (k: string) => setClosed((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n })
 
   function exportXlsx() {
     const ol = orderLines(tree)
+    if (sorted) {
+      const lr = new Map<string, number>()
+      tbl.view.forEach((l, i) => { const k = visKey(l.base, l.v.label); if (!lr.has(k)) lr.set(k, i) })
+      ol.sort((a, b) => (lr.get(visKey(a.base, a.variety)) ?? 0) - (lr.get(visKey(b.base, b.variety)) ?? 0))
+    }
     const unitText = (u: string) => (u === 'packs' ? 'торби' : 'т')
     // празно + червено вместо 0, когато нито едно БЗС няма данни
     const qty = (v: number | null, n: number): Cell => (v == null && n ? red('липсват данни') : v)
@@ -157,7 +220,7 @@ export default function SeedRecap() {
         r.line.need ?? (r.line.calc.missing ? red('липсват данни') : null), r.line.withOverage ?? (r.line.calc.missing ? red('липсват данни') : null), r.line.unit === 'packs' ? 'торби' : 'т',
         r.line.price?.supplier ?? null, r.line.price?.price ?? null, r.line.price ? UNIT_TEXT[r.line.price.unit] : null, r.line.value,
         r.line.calc.missing ? red(`липсват данни${r.line.calc.missingWhat.length ? `: ${r.line.calc.missingWhat.join(', ')}` : ''}`) : null])
-    const byBr: Cell[][] = byBreeder.map((b) => [b.breeder ?? '— без селекционер', b.varieties, b.bzs, Math.round(b.area * 100) / 100,
+    const byBr: Cell[][] = brT.view.map((b) => [b.breeder ?? '— без селекционер', b.varieties, b.bzs, Math.round(b.area * 100) / 100,
       b.order.packs || null, b.order.t || null, b.value, [b.priceMissing ? 'стойността е непълна (сорт без избрана оферта)' : '', b.missing ? `${b.missing} БЗС: липсват данни` : ''].filter(Boolean).join('; ') || null])
     downloadXlsxBook(`заявка_семена_${seasonLabel.replace('/', '-')}.xlsx`, [
       { name: 'Заявка', headers: ['База', 'Култура', 'Сорт / хибрид', 'Селекционер', 'Тип масло', 'Херб. техн.', 'Планирана техн. (БЗС)', 'Мерна ед.', 'БЗС', 'дка', 'Нужда', 'С преразход', 'За заявка', 'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'Забележка'], rows: order },
@@ -176,7 +239,9 @@ export default function SeedRecap() {
     const q = (x: Qty) => (packs ? x.packs : x.t)
     return (
       <tr key={v.key + v.label}>
-        <td style={{ paddingLeft: 40 }}>{v.label}{(v.oil || v.herb) && <span className="muted" style={{ fontSize: 12 }}> · {[v.oil, herbLabel(v.herb)].filter(Boolean).join(' · ')}</span>}{v.missingQty > 0 && <Missing n={v.missingQty} total={v.n} what={v.missingWhat} />}</td>
+        <td style={{ paddingLeft: 40 }}>{v.label}{v.missingQty > 0 && <Missing n={v.missingQty} total={v.n} what={v.missingWhat} />}</td>
+        <td>{v.breeder ?? ''}</td><td>{v.oil ?? ''}</td><td>{herbLabel(v.herb) ?? ''}</td>
+        <td className="muted" style={{ fontSize: 12 }}>{(v.companies ?? []).join(', ')}</td>
         <td className="num">{v.n}</td>
         <td className="num">{fmtN(v.area, 0)}</td>
         <td className="num">{v.avgRate != null ? <>{fmtN(v.avgRate, v.rateUnit === 'кг/дка' ? 1 : 0)}<span className="muted"> {v.rateUnit}</span></> : ''}</td>
@@ -196,6 +261,7 @@ export default function SeedRecap() {
     return oilSubtotals(c).map((x) => (
       <tr key={`oil|${c.key}|${x.oil ?? ''}`} className="lvl-sub">
         <td style={{ paddingLeft: 40 }}><em>Общо {x.oil ?? 'без тип масло'}</em></td>
+        <td /><td /><td /><td />
         <td className="num">{x.n}</td>
         <td className="num">{fmtN(x.area, 0)}</td>
         <td /><td /><td />
@@ -221,6 +287,7 @@ export default function SeedRecap() {
   const groupRow = (n: RecapNode, cls: string, indent: number, extra?: React.ReactNode) => (
     <tr key={n.level + n.key} className={cls} onClick={() => toggle(n.level + n.key)} style={{ cursor: 'pointer' }}>
       <td style={{ paddingLeft: indent }}>{closed.has(n.level + n.key) ? '▸' : '▾'} {n.level === 'crop' ? cropLabel(n.label) : n.label}{extra}{n.missingQty > 0 && <Missing n={n.missingQty} total={n.n} what={n.missingWhat} />}</td>
+      <td /><td /><td /><td />
       <td className="num">{n.n}</td>
       <td className="num">{fmtN(n.area, 0)}</td>
       <td className="num">{n.avgRate != null ? <>{fmtN(n.avgRate, n.rateUnit === 'кг/дка' ? 1 : 0)}<span className="muted"> {n.rateUnit}</span></> : ''}</td>
@@ -247,21 +314,6 @@ export default function SeedRecap() {
             {seasons.map((s) => <option key={s.season_id} value={s.season_id}>{s.label}{s.is_current ? ' (текущ)' : ''}</option>)}
           </select>
         </label>
-        <label className="field">Фирма
-          <MultiFilter value={companyF} onChange={setCompanyF} ariaLabel="Фирма" options={opts.companies.map((c) => ({ value: c, label: c }))} />
-        </label>
-        <label className="field">База
-          <MultiFilter value={baseF} onChange={setBaseF} ariaLabel="База" options={opts.bases.map((c) => ({ value: c, label: c }))} />
-        </label>
-        <label className="field">Култура
-          <MultiFilter value={cropF} onChange={setCropF} ariaLabel="Култура" options={opts.crops.map((c) => ({ value: c, label: cropLabel(c) }))} />
-        </label>
-        <label className="field">Селекционер
-          <MultiFilter value={breederF} onChange={setBreederF} ariaLabel="Селекционер" specials={[{ value: EMPTY, label: '— празно —' }]} options={opts.breeders.map((c) => ({ value: c, label: c }))} />
-        </label>
-        <label className="field">Тип масло (хибрид)
-          <MultiFilter value={oilF} onChange={setOilF} ariaLabel="Тип масло на хибрида" specials={[{ value: EMPTY, label: '— празно —' }]} options={OIL_TYPES.map((o) => ({ value: o, label: o }))} />
-        </label>
         <label className="field">Групирай по
           <select className="input" value={grp} onChange={(e) => { setGrp(e.target.value as RecapGroup); setClosed(new Set()) }}>
             {RECAP_GROUPS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
@@ -272,22 +324,25 @@ export default function SeedRecap() {
         <button className="btn" onClick={exportXlsx} disabled={loading || tree.children.length === 0}>Excel – заявка</button>
       </div>
 
+      {tbl.bar}
       <div className="card" style={{ overflow: 'auto' }}>
         <table className="grid">
           <thead>
             <tr>
-              <th>{grp === 'base' ? 'База / Култура / Сорт' : grp === 'breeder' ? 'Селекционер / Култура / Сорт' : 'Селекционер / База / Култура / Сорт'}</th><th className="num">БЗС</th><th className="num">дка</th><th className="num" title="Претеглена по площ">Ср. норма</th>
-              <th className="num" title="Сума на БЗС без преразход">Нужда</th><th className="num" title="Сума на БЗС с преразход (торби с 1 знак, т с 2 знака)">С преразход</th>
-              <th className="num" title="Торби: нагоре до цяла торба за Сорт × База; т: без закръгляне нагоре">За заявка</th>
-              <th>Доставчик</th><th className="num">Цена</th><th className="num" title="За заявка × цена">Стойност EUR</th><th className="num">EUR/дка</th>
+              <th style={{ whiteSpace: 'nowrap' }}>{grp !== 'base' && <>Селекционер / </>}{(grp === 'base' || grp === 'breeder_base') && <>{tbl.head('base')} / </>}{tbl.head('crop')} / {tbl.head('variety')}</th>
+              <th>{tbl.head('breeder')}</th><th>{tbl.head('oil', 'Масло', 'Тип масло на хибрида')}</th><th>{tbl.head('herb', 'Херб. техн.', 'Херб. технология на хибрида')}</th><th>{tbl.head('company')}</th>
+              <th className="num">{tbl.head('n')}</th><th className="num">{tbl.head('area')}</th><th className="num">{tbl.head('rate', 'Ср. норма', 'Претеглена по площ')}</th>
+              <th className="num">{tbl.head('need', 'Нужда', 'Сума на БЗС без преразход')}</th><th className="num">{tbl.head('ov', 'С преразход', 'Сума на БЗС с преразход (торби с 1 знак, т с 2 знака)')}</th>
+              <th className="num">{tbl.head('order', 'За заявка', 'Торби: нагоре до цяла торба за Сорт × База; т: без закръгляне нагоре')}</th>
+              <th>{tbl.head('supplier')}</th><th className="num">{tbl.head('price')}</th><th className="num">{tbl.head('value', 'Стойност EUR', 'За заявка × цена')}</th><th className="num">{tbl.head('perda')}</th>
             </tr>
           </thead>
           <tbody>
             {shownTree.children.map((b) => renderNode(b, 0))}
-            {!loading && tree.children.length === 0 && <tr><td colSpan={11} className="empty">Няма назначени семена по тези филтри.</td></tr>}
+            {!loading && tree.children.length === 0 && <tr><td colSpan={15} className="empty">Няма назначени семена по тези филтри.</td></tr>}
             {tree.children.length > 0 && (
               <tr className="lvl-total">
-                <td>ОБЩО{tree.missingQty > 0 && <Missing n={tree.missingQty} total={tree.n} what={tree.missingWhat} />}</td><td className="num">{tree.n}</td><td className="num">{fmtN(tree.area, 0)}</td><td />
+                <td>{tbl.active ? 'ОБЩО (видими)' : 'ОБЩО'}{tree.missingQty > 0 && <Missing n={tree.missingQty} total={tree.n} what={tree.missingWhat} />}</td><td /><td /><td /><td /><td className="num">{tree.n}</td><td className="num">{fmtN(tree.area, 0)}</td><td />
                 <td className="num"><QtyText q={tree.need} packsDigits={1} /></td>
                 <td className="num"><QtyText q={tree.withOverage} packsDigits={1} /></td>
                 <td className="num"><QtyText q={tree.order} packsDigits={0} /></td>
@@ -301,17 +356,19 @@ export default function SeedRecap() {
         Заявката е по база: торбите на БЗС (с 1 знак, с преразход) се сумират и закръглят нагоре за Сорт × База; по-горните суми са от закръглените.
         Тоновете се сумират с 2 знака. Стойността е „За заявка“ × цената на избраната оферта (кг ↔ т се превръща; торба ↔ маса – не).
         „Общо Lin / HO“ е по типа масло на хибрида (какво реално ще се засее), не по планираната технология.
+        Филтрите и сортирането са по редовете Сорт × База: скриват цели редове, без да променят закръглянето; сумите са на видимите.
       </div>
 
       {byBreeder.length > 0 && (
         <>
           <h2 style={{ fontSize: 16 }}>По селекционер</h2>
+          {brT.bar}
           <div className="card" style={{ overflow: 'auto' }}>
             <table className="grid">
-              <thead><tr><th>Селекционер</th><th className="num">Сортове</th><th className="num">БЗС</th><th className="num">дка</th>
-                <th className="num" title="Сума на „За заявка“ от редовете Сорт × База">За заявка</th><th className="num" title="За заявка × цената на избраната оферта">Стойност EUR</th><th className="num">EUR/дка</th></tr></thead>
+              <thead><tr><th>{brT.head('breeder')}</th><th className="num">{brT.head('varieties')}</th><th className="num">{brT.head('bzs')}</th><th className="num">{brT.head('area')}</th>
+                <th className="num">{brT.head('order', 'За заявка', 'Сума на „За заявка“ от редовете Сорт × База')}</th><th className="num">{brT.head('value', 'Стойност EUR', 'За заявка × цената на избраната оферта')}</th><th className="num">{brT.head('perda')}</th></tr></thead>
               <tbody>
-                {byBreeder.map((b) => (
+                {brT.view.map((b) => (
                   <tr key={b.breeder ?? ''}>
                     <td>{b.breeder ?? <span className="muted">— без селекционер</span>}{b.missing > 0 && <Missing n={b.missing} what={[]} total={b.bzs} />}</td>
                     <td className="num">{b.varieties}</td><td className="num">{b.bzs}</td><td className="num">{fmtN(b.area, 0)}</td>
@@ -330,12 +387,13 @@ export default function SeedRecap() {
       {byCompany.length > 0 && (
         <>
           <h2 style={{ fontSize: 16 }}>По фирма (за информация)</h2>
+          {coT.bar}
           <div className="card" style={{ overflow: 'auto' }}>
             <table className="grid">
-              <thead><tr><th>Фирма</th><th className="num">Редове</th><th className="num">дка</th><th className="num">Нужда</th><th className="num">С преразход</th>
-                <th className="num" title="С преразход × цената на избраната оферта (без закръгляне до торба)">Стойност EUR</th><th className="num">EUR/дка</th></tr></thead>
+              <thead><tr><th>{coT.head('name')}</th><th className="num">{coT.head('n')}</th><th className="num">{coT.head('area')}</th><th className="num">{coT.head('need')}</th><th className="num">{coT.head('ov')}</th>
+                <th className="num">{coT.head('value', 'Стойност EUR', 'С преразход × цената на избраната оферта (без закръгляне до торба)')}</th><th className="num">{coT.head('perda')}</th></tr></thead>
               <tbody>
-                {byCompany.map(([k, x]) => {
+                {coT.view.map(([k, x]) => {
                   const partial = x.noPrice > 0 || x.missing > 0
                   return (
                   <tr key={k}><td>{k}{x.missing > 0 && <Missing n={x.missing} total={x.n} what={[...x.what]} />}</td><td className="num">{x.n}</td><td className="num">{fmtN(x.area, 0)}</td>
