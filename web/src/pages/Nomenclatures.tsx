@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase'
 import { downloadXlsx, type Cell } from '../lib/xlsx'
 import { herbLabel } from '../lib/seedtech'
 import { mixText } from '../lib/soil'
+import Users from './Users'
 
 type Col = { key: string; label: string; num?: boolean; bool?: boolean }
 type Opt = { value: string; label: string }
@@ -335,8 +336,10 @@ async function fetchAll(table: string, select: string, order: string): Promise<{
 type FormVal = string | boolean
 const PAGE = 300
 
-export default function Nomenclatures() {
+export default function Nomenclatures({ isAdmin = false, myUserId = '' }: { isAdmin?: boolean; myUserId?: string }) {
   const [sel, setSel] = useState<Nom>(NOMS[0])
+  // „Потребители“ е отделен екран (не е таблица от NOMS); вижда се само от администратор
+  const [usersOpen, setUsersOpen] = useState(false)
   const [rows, setRows] = useState<Record<string, unknown>[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -384,6 +387,7 @@ export default function Nomenclatures() {
   }, [sel, reload])
 
   function choose(n: Nom) {
+    setUsersOpen(false)
     setSel(n)
     setQ('')
     setLimit(PAGE)
@@ -520,11 +524,19 @@ export default function Nomenclatures() {
       <div className="nom">
         <div className="nom-list" role="list">
           {NOMS.map((n) => (
-            <button key={n.id} className="nom-btn" aria-current={sel.id === n.id} onClick={() => choose(n)}>
+            <button key={n.id} className="nom-btn" aria-current={!usersOpen && sel.id === n.id} onClick={() => choose(n)}>
               {n.label}
             </button>
           ))}
+          {isAdmin && (
+            <button className="nom-btn" style={{ marginTop: 12 }} aria-current={usersOpen} onClick={() => setUsersOpen(true)}>
+              Потребители
+            </button>
+          )}
         </div>
+        {usersOpen ? (
+          <div className="nom-view"><Users myUserId={myUserId} /></div>
+        ) : (
         <div className="nom-view">
           <div className="page-head">
             <h2>{sel.label}</h2>
@@ -580,6 +592,7 @@ export default function Nomenclatures() {
             )}
           </div>
         </div>
+        )}
       </div>
 
       {editing && (

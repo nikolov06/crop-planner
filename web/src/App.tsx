@@ -49,6 +49,11 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [page, setPage] = useState<PageKey>(pageFromHash())
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
+  // Права на потребителя (app_user_role): null = зарежда се; [] = няма присвоени права
+  const [roles, setRoles] = useState<string[] | null>(null)
+  const [accessErr, setAccessErr] = useState<string | null>(null)
+  const [accessReload, setAccessReload] = useState(0)
+  const userId = session?.user.id ?? null
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -58,6 +63,20 @@ export default function App() {
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
     return () => sub.subscription.unsubscribe()
   }, [])
+
+  // Само по user id – обновяването на токена не презарежда правата.
+  useEffect(() => {
+    if (!userId) { setRoles(null); setAccessErr(null); return }
+    let cancelled = false
+    setRoles(null)
+    setAccessErr(null)
+    supabase.from('app_user_role').select('role').eq('user_id', userId).then(({ data, error }) => {
+      if (cancelled) return
+      if (error) setAccessErr(error.message)
+      else setRoles((data ?? []).map((r: { role: string }) => r.role))
+    })
+    return () => { cancelled = true }
+  }, [userId, accessReload])
 
   useEffect(() => {
     const onHash = () => setPage(pageFromHash())
@@ -81,6 +100,29 @@ export default function App() {
   }
   if (!ready) return null
   if (!session) return <Login />
+  if (accessErr || (roles && roles.length === 0)) {
+    return (
+      <div className="login">
+        <div className="login-card">
+          <h1>Crop Planner</h1>
+          {accessErr ? (
+            <div className="banner err" role="alert">Правата не можаха да се заредят: {accessErr}</div>
+          ) : (
+            <div className="banner" role="alert">
+              <strong>Нямаш присвоени права, свържи се с администратор.</strong>
+              <div style={{ marginTop: 6 }}>Влязъл си като {session.user.email}. След като администраторът ти даде роля, натисни „Провери отново“.</div>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button className="btn" onClick={() => setAccessReload((x) => x + 1)}>Провери отново</button>
+            <button className="btn outline" onClick={() => supabase.auth.signOut()}>Изход</button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+  if (!roles) return null
+  const isAdmin = roles.includes('admin')
 
   const go = (k: PageKey) => {
     window.location.hash = `#/${k}`
@@ -156,7 +198,7 @@ export default function App() {
             {page === 'map' ? <MapPage /> : <Geometries />}
           </Suspense>
         )}
-        {page === 'nomenclatures' && <Nomenclatures />}
+        {page === 'nomenclatures' && <Nomenclatures isAdmin={isAdmin} myUserId={session.user.id} />}
         {page === 'archive' && <Archive />}
       </main>
     </div>
