@@ -1,0 +1,46 @@
+# Ежедневна лека заявка към Supabase, за да не се паузира проектът (Free план паузира след 7 дни без активност).
+name: db-keepalive
+
+on:
+  schedule:
+    - cron: '17 6 * * *' # всеки ден 06:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: db-keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Заявка към Postgres (Session pooler)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::Липсва secret SUPABASE_DB_URL"; exit 1
+          fi
+          sudo apt-get install -y -qq postgresql-client >/dev/null
+          n=$(psql "$SUPABASE_DB_URL" -X -A -t -v ON_ERROR_STOP=1 -c 'select count(*) from public.season')
+          echo "OK: public.season има $n реда"
+
+      - name: Заявка през REST API (по желание)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "SUPABASE_URL / SUPABASE_ANON_KEY не са зададени – пропускам REST заявката."; exit 0
+          fi
+          # С anon ключ и RLS отговорът е празен масив – важното е, че заявката минава през API-то.
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            "$SUPABASE_URL/rest/v1/season?select=id&limit=1")
+          echo "REST HTTP $code"
+          [ "$code" = "200" ] || { echo "::error::REST върна HTTP $code"; exit 1; }
