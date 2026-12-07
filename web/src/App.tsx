@@ -51,6 +51,7 @@ export default function App() {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   // Права на потребителя (app_user_role): null = зарежда се; [] = няма присвоени права
   const [roles, setRoles] = useState<string[] | null>(null)
+  const [isSuper, setIsSuper] = useState(false)
   const [accessErr, setAccessErr] = useState<string | null>(null)
   const [accessReload, setAccessReload] = useState(0)
   const userId = session?.user.id ?? null
@@ -66,14 +67,19 @@ export default function App() {
 
   // Само по user id – обновяването на токена не презарежда правата.
   useEffect(() => {
-    if (!userId) { setRoles(null); setAccessErr(null); return }
+    if (!userId) { setRoles(null); setIsSuper(false); setAccessErr(null); return }
     let cancelled = false
     setRoles(null)
     setAccessErr(null)
-    supabase.from('app_user_role').select('role').eq('user_id', userId).then(({ data, error }) => {
+    Promise.all([
+      supabase.from('app_user_role').select('role').eq('user_id', userId),
+      supabase.rpc('my_is_super_admin'),
+    ]).then(([r, s]) => {
       if (cancelled) return
-      if (error) setAccessErr(error.message)
-      else setRoles((data ?? []).map((r: { role: string }) => r.role))
+      // my_is_super_admin липсва преди миграцията 20261207120000 – тогава просто не е super admin
+      setIsSuper(!s.error && s.data === true)
+      if (r.error) setAccessErr(r.error.message)
+      else setRoles((r.data ?? []).map((x: { role: string }) => x.role))
     })
     return () => { cancelled = true }
   }, [userId, accessReload])
@@ -100,7 +106,7 @@ export default function App() {
   }
   if (!ready) return null
   if (!session) return <Login />
-  if (accessErr || (roles && roles.length === 0)) {
+  if (accessErr || (roles && roles.length === 0 && !isSuper)) {
     return (
       <div className="login">
         <div className="login-card">
@@ -122,7 +128,7 @@ export default function App() {
     )
   }
   if (!roles) return null
-  const isAdmin = roles.includes('admin')
+  const isAdmin = isSuper || roles.includes('admin')
 
   const go = (k: PageKey) => {
     window.location.hash = `#/${k}`
@@ -198,7 +204,7 @@ export default function App() {
             {page === 'map' ? <MapPage /> : <Geometries />}
           </Suspense>
         )}
-        {page === 'nomenclatures' && <Nomenclatures isAdmin={isAdmin} myUserId={session.user.id} />}
+        {page === 'nomenclatures' && <Nomenclatures isAdmin={isAdmin} isSuper={isSuper} myUserId={session.user.id} />}
         {page === 'archive' && <Archive />}
       </main>
     </div>

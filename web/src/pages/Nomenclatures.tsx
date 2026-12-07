@@ -336,7 +336,7 @@ async function fetchAll(table: string, select: string, order: string): Promise<{
 type FormVal = string | boolean
 const PAGE = 300
 
-export default function Nomenclatures({ isAdmin = false, myUserId = '' }: { isAdmin?: boolean; myUserId?: string }) {
+export default function Nomenclatures({ isAdmin = false, isSuper = false, myUserId = '' }: { isAdmin?: boolean; isSuper?: boolean; myUserId?: string }) {
   const [sel, setSel] = useState<Nom>(NOMS[0])
   // „Потребители“ е отделен екран (не е таблица от NOMS); вижда се само от администратор
   const [usersOpen, setUsersOpen] = useState(false)
@@ -535,7 +535,7 @@ export default function Nomenclatures({ isAdmin = false, myUserId = '' }: { isAd
           )}
         </div>
         {usersOpen ? (
-          <div className="nom-view"><Users myUserId={myUserId} /></div>
+          <div className="nom-view"><Users myUserId={myUserId} isSuper={isSuper} /></div>
         ) : (
         <div className="nom-view">
           <div className="page-head">
