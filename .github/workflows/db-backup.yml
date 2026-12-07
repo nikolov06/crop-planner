@@ -39,7 +39,9 @@ jobs:
 
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Фиксирана версия (като локално): с „latest“ setup-cli пита GitHub API
+          # за последната версия и може да падне на „rate limit exceeded“.
+          version: 2.117.0
 
       - name: Дъмп (roles, schema, data)
         env:
