@@ -59,6 +59,12 @@ Crop Planner е уеб приложение за планиране на зем�
 - `20261203120000_soil_types.sql` (приложена на 03.12.2026; почви по обработваеми полета: `soil_texture_class`, `soil_depth_class`, `soil_type`, `work_field_soil`; в `work_field` – `soil_type_id`, `mechanical_composition_id`, `soil_depth_id`, `soil_is_mixed`, `soil_edited_*`; `v_work_field_soil`, `set_work_field_soil` / `reset_work_field_soil` с `app.can_edit_work_field_soil`; `v_rotation_list` + `work_field_id`; махнати `field.horizon_depth_cm` / `mechanical_composition` / `soil_type`)
 - `20261203130000_hybrid_catalog.sql` (приложена на 03.12.2026; `seed_hybrid_catalog` (18 хибрида слънчоглед от SQLite: масло, херб. технология, селекционер, източник) и `seed_hybrid_alias` (58 проверени изписвания); `variety.catalog_hybrid_id`, `app.catalog_hybrid_for`; нов сорт: каталог → правила → празно; херб. технология + `AIR` (A.I.R.))
 - `20261203140000_seed_history.sql` (приложена на 03.12.2026; `planting_seed.reproduction_id`, `source` ('plan' | 'agrovir'), `agrovir_rate_ha`; `target_rate` задължителна само за `source = 'plan'`; `planting_yield.revenue_eur` / `margin_eur`)
+- `20261204120000_user_access.sql` (приложена на 04.12.2026; `user_profile` + тригери `on_auth_user_created` / `on_auth_user_email_changed` върху `auth.users` – нов потребител е без права, „Чака одобрение“; RPC `admin_list_users`, `admin_set_user_access` (последният админ е защитен; агроном без бази = всички бази); одит на `app_user_role`; `create_organization` само за администратор)
+- `20261207120000_super_admin.sql` (приложена на 07.12.2026; `app.super_admin` – глобален super admin, само със SQL, без достъп от API; `app.is_any_admin()` включва super admin; `public.my_is_super_admin()`, `admin_list_orgs()`; `admin_list_users` + `is_super_admin`; `admin_set_user_access` – super admin във всички организации, обикновен admin не пипа super admin; `create_organization` само за super admin; `app_user_role` се пише само през RPC + тригер `app_user_role_guard_super`; първоначален super admin `nikolov06@gmail.com`)
+
+Super admin се задава и маха само със SQL: `insert into app.super_admin (user_id, note) select id, '…' from auth.users where lower(email) = '…';` / `delete from app.super_admin where user_id = …;`. Данните на организациите super admin вижда според ролята си в `app_user_role`.
+
+Правата са в `app_user_role` (организация, роля `admin` / `agronomist` / `viewer`, база само за агроном – празно = всички бази). Базата стеснява само редакцията; четенето е за цялата организация. Задават се от Номенклатури → Потребители (`web/src/pages/Users.tsx`); без роля приложението показва „Нямаш присвоени права, свържи се с администратор“.
 
 Типът за геометрия е `extensions.geometry`.
 
@@ -74,6 +80,7 @@ Crop Planner е уеб приложение за планиране на зем�
 
 - `supabase db push` – само след изричното „да, push“ на собственика в чата за конкретната миграция (с името ѝ). Друго „да“, „go“ или „ок“ не стига; при съмнение питай.
 - Преди питането покажи резултата от BEGIN/ROLLBACK пробата, `supabase migration list` и `db push --dry-run`; backup с `pg_dump`. Ако backup не е възможен, кажи го и чакай решение – не го заменяй сам с нещо друго.
+- Backup преди push: `pg_dump -Fc` през Session pooler-а (`supabase/.temp/pooler-url`, порт 5432, паролата `SUPABASE_DB_PASSWORD` от `.env.local` като `PGPASSWORD`) → `backups/before_<миграция>.dump` (в `.gitignore`). `supabase db dump` локално не работи (иска Docker). Проверка: размер > 0, `pg_restore -l` с данни (`TABLE DATA public …`) и последната миграция в `supabase_migrations.schema_migrations` = последната приложена. При въпрос „има ли backup“ – гледай `backups/`, не `backup_*.sql` в корена.
 
 ## Git: клонове и main
 

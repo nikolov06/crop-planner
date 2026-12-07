@@ -49,6 +49,12 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [page, setPage] = useState<PageKey>(pageFromHash())
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
+  // Права на потребителя (app_user_role): null = зарежда се; [] = няма присвоени права
+  const [roles, setRoles] = useState<string[] | null>(null)
+  const [isSuper, setIsSuper] = useState(false)
+  const [accessErr, setAccessErr] = useState<string | null>(null)
+  const [accessReload, setAccessReload] = useState(0)
+  const userId = session?.user.id ?? null
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -58,6 +64,25 @@ export default function App() {
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
     return () => sub.subscription.unsubscribe()
   }, [])
+
+  // Само по user id – обновяването на токена не презарежда правата.
+  useEffect(() => {
+    if (!userId) { setRoles(null); setIsSuper(false); setAccessErr(null); return }
+    let cancelled = false
+    setRoles(null)
+    setAccessErr(null)
+    Promise.all([
+      supabase.from('app_user_role').select('role').eq('user_id', userId),
+      supabase.rpc('my_is_super_admin'),
+    ]).then(([r, s]) => {
+      if (cancelled) return
+      // my_is_super_admin липсва преди миграцията 20261207120000 – тогава просто не е super admin
+      setIsSuper(!s.error && s.data === true)
+      if (r.error) setAccessErr(r.error.message)
+      else setRoles((r.data ?? []).map((x: { role: string }) => x.role))
+    })
+    return () => { cancelled = true }
+  }, [userId, accessReload])
 
   useEffect(() => {
     const onHash = () => setPage(pageFromHash())
@@ -81,6 +106,29 @@ export default function App() {
   }
   if (!ready) return null
   if (!session) return <Login />
+  if (accessErr || (roles && roles.length === 0 && !isSuper)) {
+    return (
+      <div className="login">
+        <div className="login-card">
+          <h1>Crop Planner</h1>
+          {accessErr ? (
+            <div className="banner err" role="alert">Правата не можаха да се заредят: {accessErr}</div>
+          ) : (
+            <div className="banner" role="alert">
+              <strong>Нямаш присвоени права, свържи се с администратор.</strong>
+              <div style={{ marginTop: 6 }}>Влязъл си като {session.user.email}. След като администраторът ти даде роля, натисни „Провери отново“.</div>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button className="btn" onClick={() => setAccessReload((x) => x + 1)}>Провери отново</button>
+            <button className="btn outline" onClick={() => supabase.auth.signOut()}>Изход</button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+  if (!roles) return null
+  const isAdmin = isSuper || roles.includes('admin')
 
   const go = (k: PageKey) => {
     window.location.hash = `#/${k}`
@@ -156,7 +204,7 @@ export default function App() {
             {page === 'map' ? <MapPage /> : <Geometries />}
           </Suspense>
         )}
-        {page === 'nomenclatures' && <Nomenclatures />}
+        {page === 'nomenclatures' && <Nomenclatures isAdmin={isAdmin} isSuper={isSuper} myUserId={session.user.id} />}
         {page === 'archive' && <Archive />}
       </main>
     </div>
