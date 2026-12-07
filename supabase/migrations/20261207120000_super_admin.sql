@@ -240,10 +240,10 @@ do $$
 declare v_n int;
 begin
   insert into app.super_admin (user_id, note)
-  select u.id, 'миграция 20261207120000' from auth.users u where lower(u.email) = 'nikolov06@agriabg.com'
+  select u.id, 'миграция 20261207120000' from auth.users u where lower(u.email) = 'nikolov06@gmail.com'
   on conflict (user_id) do nothing;
   get diagnostics v_n = row_count;
   if v_n = 0 then
-    raise warning 'Super admin не е зададен: няма потребител nikolov06@agriabg.com в auth.users.';
+    raise warning 'Super admin не е зададен: няма потребител nikolov06@gmail.com в auth.users.';
   end if;
 end $$;

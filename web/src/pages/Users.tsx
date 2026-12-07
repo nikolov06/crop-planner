@@ -72,7 +72,8 @@ export default function Users({ myUserId, isSuper = false }: { myUserId: string;
   }, [myUserId, reload])
 
   const baseName = useMemo(() => new Map(orgs.flatMap((o) => o.bases.map((b) => [b.id, b.name] as const))), [orgs])
-  const isPending = (r: UserRow) => !r.organization_id
+  // super admin без роля в организация не „чака одобрение“
+  const isPending = (r: UserRow) => !r.organization_id && !r.is_super_admin
   const pending = rows.filter(isPending).length
   // чакащите винаги най-отгоре
   const shown = useMemo(
@@ -173,7 +174,7 @@ export default function Users({ myUserId, isSuper = false }: { myUserId: string;
                   {r.is_super_admin && <> <span className="chip info" title="Глобален администратор (задава се само със SQL)">Super admin</span></>}
                 </td>
                 <td>{r.full_name ?? <span className="empty">—</span>}</td>
-                <td>{r.organization_id ? <span className="chip ok">Активен</span> : <span className="chip warn">Чака одобрение</span>}</td>
+                <td>{r.organization_id || r.is_super_admin ? <span className="chip ok">Активен</span> : <span className="chip warn">Чака одобрение</span>}</td>
                 <td>{r.organization_name ?? <span className="empty">—</span>}</td>
                 <td>{r.role ? ROLE_LABEL[r.role] : <span className="empty">—</span>}</td>
                 <td>

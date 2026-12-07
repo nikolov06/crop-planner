@@ -1,7 +1,7 @@
 -- СУХА ПРОБА (ROLLBACK) на 20261207120000_super_admin.sql
 -- Пуска се от корена на проекта (паролата от .env.local като PGPASSWORD):
 --   psql -P pager=off -X -v ON_ERROR_STOP=1 "$(cat supabase/.temp/pooler-url)" -f supabase/pending/20261207120000_super_admin_dry.sql
--- Ако nikolov06@agriabg.com още няма акаунт, пробата ползва временен тестов super admin.
+-- Super admin е nikolov06@gmail.com (от миграцията); обикновеният admin е временен тестов потребител.
 \set ON_ERROR_STOP on
 \pset pager off
 begin;
@@ -13,13 +13,22 @@ begin;
 select u.email, s.note from app.super_admin s join auth.users u on u.id = s.user_id;
 
 \echo ''
+\echo '== 3. Списък, както го вижда nikolov06@gmail.com (super admin)'
+select set_config('request.jwt.claim.sub', (select id::text from auth.users where email = 'nikolov06@gmail.com'), true) as _ \gset
+set local role authenticated;
+select email, organization_name as org, role, is_super_admin as super,
+       case when organization_id is null then 'чака одобрение' else 'активен' end as status
+  from public.admin_list_users() where email not like 'dry-%';
+reset role;
+
+\echo ''
 \echo '== 2. Проверки'
 do $$
 declare
-  v_admin uuid := (select id from auth.users where email = 'nikolov06@gmail.com');
+  v_admin uuid := gen_random_uuid();   -- временен обикновен admin на KristeraAgro
   v_org   uuid := (select organization_id from public.organization where name = 'KristeraAgro');
   v_base  uuid := (select farm_base_id from public.farm_base where name = 'ПРОВАДИЯ');
-  v_super uuid := (select user_id from app.super_admin s join auth.users u on u.id = s.user_id where lower(u.email) = 'nikolov06@agriabg.com');
+  v_super uuid := (select user_id from app.super_admin s join auth.users u on u.id = s.user_id where lower(u.email) = 'nikolov06@gmail.com');
   v_u1    uuid := gen_random_uuid();   -- нов, чака одобрение
   v_u2    uuid := gen_random_uuid();   -- втори нов
   v_org2  uuid;
@@ -27,12 +36,11 @@ declare
   v_ok    boolean;
   v_msg   text;
 begin
-  if v_super is null then
-    v_super := gen_random_uuid();
-    insert into auth.users (id, email) values (v_super, 'dry-super@example.invalid');
-    insert into app.super_admin (user_id, note) values (v_super, 'проба');
-    raise notice 'ВНИМАНИЕ: nikolov06@agriabg.com няма акаунт – пробата ползва временен super admin';
-  end if;
+  if v_super is null then raise exception '0: миграцията не записа nikolov06@gmail.com като super admin'; end if;
+  if (select count(*) from app.super_admin) <> 1 then raise exception '0: super admin трябва да е точно един'; end if;
+  raise notice 'OK 0: super admin = nikolov06@gmail.com (и единствен)';
+  insert into auth.users (id, email) values (v_admin, 'dry-admin@example.invalid');
+  insert into public.app_user_role (user_id, organization_id, role) values (v_admin, v_org, 'admin');  -- като postgres
   insert into auth.users (id, email) values (v_u1, 'dry-u1@example.invalid'), (v_u2, 'dry-u2@example.invalid');
 
   -- 2.1 таблицата не се вижда и не се пише през API ролите
@@ -104,7 +112,7 @@ begin
   -- 2.7 последният администратор е защитен и за super
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', v_super::text, true);
-  begin perform public.admin_set_user_access(v_admin, v_org, 'viewer'); v_ok := false; exception when others then v_ok := true; v_msg := sqlerrm; end;
+  begin perform public.admin_set_user_access(v_super, v_org2, 'viewer'); v_ok := false; exception when others then v_ok := true; v_msg := sqlerrm; end;
   if not v_ok then raise exception '2.7: super свали последния admin'; end if;
   reset role;
   raise notice 'OK 2.7: super → „%“', v_msg;
@@ -112,7 +120,6 @@ begin
   -- 2.8 обикновен admin не пипа super admin (нито през RPC, нито директно в таблицата)
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', v_super::text, true);
-  perform public.admin_set_user_access(v_super, v_org, 'viewer');   -- super си дава роля в KristeraAgro
   perform set_config('request.jwt.claim.sub', v_admin::text, true);
   begin perform public.admin_set_user_access(v_super, v_org, null); v_ok := false; exception when others then v_ok := true; v_msg := sqlerrm; end;
   if not v_ok then raise exception '2.8: admin махна super'; end if;
@@ -189,14 +196,6 @@ begin
   raise notice 'OK 2.14: чакащ – 0 полета, без админски RPC';
 end $$;
 
-\echo ''
-\echo '== 3. Списък, както го вижда nikolov06@gmail.com (admin)'
-select set_config('request.jwt.claim.sub', (select id::text from auth.users where email = 'nikolov06@gmail.com'), true) as _ \gset
-set local role authenticated;
-select email, organization_name as org, role, is_super_admin as super,
-       case when organization_id is null then 'чака одобрение' else 'активен' end as status
-  from public.admin_list_users() where email not like 'dry-%';
-reset role;
 
 rollback;
 \echo ''
