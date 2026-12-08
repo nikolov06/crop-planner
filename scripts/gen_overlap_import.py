@@ -1,11 +1,11 @@
-"""Генерира import/import_overlap_load.sql от попълнения шаблон за преразхода по обработваеми полета (xlsx, само четене).
+"""Генерира import/import_overlap_load.sql от попълнения шаблон за презастъпването по обработваеми полета (xlsx, само четене).
 
 Употреба (от корена на проекта):
   python3 -I scripts/gen_overlap_import.py <попълнен.xlsx> import/import_overlap_load.sql
 След това: import/import_overlap_dry.sql (отчет + ROLLBACK), после – само след изрично „да“ – import/import_overlap_apply.sql.
 Генерираният файл съдържа данни и не се комитва.
 
-Чете листа „Преразход“ (иначе първия лист), заглавния ред – по „Обработваемо поле“, а колоните за % – по „слет“ и „редов“.
+Чете листа „Презастъпване“ (иначе първия лист), заглавния ред – по „Обработваемо поле“, а колоните за % – по „слет“ и „редов“.
 Ключът е само името на обработваемото поле; База, Землище, Площ и БЗС се игнорират.
 Стойностите се записват както са (текст) – проверката (число 0–50, десетична запетая) и мачването са в
 scripts/overlap_import_logic.sql, за да влязат в отчета на сухата проба.
@@ -14,7 +14,7 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xlsxlite as X
 
-SHEET = 'Преразход'
+SHEET = 'Презастъпване'
 
 
 def norm_head(h):
@@ -49,8 +49,8 @@ def main():
             sys.exit(f'Колона „{what}“: намерени {len(idx)} (заглавия: {rows[hi]}).')
         return idx[0]
     c_name = find(lambda h: 'обработваемо поле' in h, 'Обработваемо поле')
-    c_solid = find(lambda h: 'слет' in h, 'Преразход слети, %')
-    c_row = find(lambda h: 'редов' in h, 'Преразход редови, %')
+    c_solid = find(lambda h: 'слет' in h, '% Презастъпване слети')
+    c_row = find(lambda h: 'редов' in h, '% Презастъпване редови')
 
     vals = []
     for i, r in enumerate(rows[hi + 1:], start=hi + 2):  # номер на реда в Excel

@@ -1,4 +1,4 @@
--- Импорт на преразхода по обработваеми полета: запис от _overlap_plan + ефект върху семената за текущия сезон.
+-- Импорт на презастъпването по обработваеми полета: запис от _overlap_plan + ефект върху семената за текущия сезон.
 -- Ползва се от import/import_overlap_dry.sql (след това ROLLBACK) и import/import_overlap_apply.sql (COMMIT).
 -- Записва само полетата, при които нещо се променя; празна клетка във файла = старата стойност остава.
 
@@ -14,7 +14,7 @@ update public.work_field w
    and (p.new_solid is distinct from p.old_solid or p.new_row is distinct from p.old_row);
 
 \echo
-\echo '== Ефект върху Планиране семена (текущ сезон, „С преразход“): ПРЕДИ | СЛЕД =='
+\echo '== Ефект върху Планиране семена (текущ сезон, „С презастъпване“): ПРЕДИ | СЛЕД =='
 with cur as (
   select v.crop_name, v.order_unit, v.overage_source, v.need_t, v.packs
     from public.v_seed_calc v join public.season s on s.season_id = v.season_id and s.is_current

@@ -5,12 +5,12 @@
 // Слети култури (житни, рапица):
 //   Брой семена/м² = CEILING(кълняеми семена/м² ÷ (кълняемост/100))
 //   Норма кг/дка   = ROUND(брой × МХЗ ÷ 1000) (по стъпката на културата) или ръчната (1 знак)
-//   Нужда т        = норма × площ ÷ 1000;  С преразход = нужда × (1 + преразход %)
+//   Нужда т        = норма × площ ÷ 1000;  С презастъпване = нужда × (1 + презастъпване %)
 // Рапица (слята, поръчва се в торби): сем./дка = кълняеми/м² ÷ кълняемост × 1000 (без закръгляне нагоре);
 //   торби = сем./дка × дка ÷ семена в торба. Нужна е само кълняемостта; МХЗ – само за кг/дка (2 знака, информативно).
-// Редови (слънчоглед, царевица, сорго): торби = сем./дка × площ ÷ семена в торба (× преразход).
+// Редови (слънчоглед, царевица, сорго): торби = сем./дка × площ ÷ семена в торба (× презастъпване).
 // МХЗ и кълняемост: БЗС → партида → сорт.
-// Преразход: ръчен на реда → обработваемо поле (слети/редови според културата) → културата → 0 (effectiveOverage).
+// Презастъпване: ръчен на реда → обработваемо поле (слети/редови според културата) → културата → 0 (effectiveOverage).
 
 export type Crop = {
   crop_id: string
@@ -49,13 +49,13 @@ export type SeedInput = {
   rate_kg_da_manual?: number | null
 }
 export type Source = 'bzs' | 'batch' | 'variety' | null
-/** Преразход (презастъпване) на обработваемото поле на БЗС – отделно за слети и редови култури. */
+/** Презастъпване на обработваемото поле на БЗС – отделно за слети и редови култури. */
 export type WorkFieldOverage = { name: string; solid: number | null; row: number | null }
 export type OverageSource = 'manual' | 'work_field' | 'crop'
 export type Overage = { pct: number; source: OverageSource; workField: string | null; kind: 'solid' | 'row' | null }
 
 /**
- * Ефективен преразход, % – същият приоритет като v_seed_calc:
+ * Ефективно презастъпване, % – същият приоритет като v_seed_calc:
  * 1. ръчен на реда; 2. на обработваемото поле според типа на културата (слети / редови);
  * 3. default на културата; иначе 0. Празна колона на полето или БЗС без поле → културата.
  */
@@ -67,10 +67,11 @@ export function effectiveOverage(crop: Pick<Crop, 'seeding_method' | 'seed_overa
   return { pct: Number(crop.seed_overage_pct ?? 0), source: 'crop', workField: wf?.name ?? null, kind }
 }
 /** Буквата до % (Р / П / К) и обяснението за tooltip-а. */
+const pctText = (x: number) => new Intl.NumberFormat('bg-BG', { maximumFractionDigits: 2 }).format(x)
 export function overageMark(o: Overage): { letter: string; title: string } {
-  if (o.source === 'manual') return { letter: 'Р', title: 'Ръчен преразход (презастъпване) за реда' }
-  if (o.source === 'work_field') return { letter: 'П', title: `Преразход (презастъпване) от обработваемо поле ${o.workField ?? ''} – ${o.kind === 'solid' ? 'слети' : 'редови'}` }
-  return { letter: 'К', title: 'Преразход (презастъпване) – default на културата' }
+  if (o.source === 'manual') return { letter: 'Р', title: 'Ръчно въведен за този ред' }
+  if (o.source === 'work_field') return { letter: 'П', title: `От обработваемо поле ${o.workField ?? ''} – ${o.kind === 'solid' ? 'слети' : 'редови'} (${pctText(o.pct)} %)` }
+  return { letter: 'К', title: `Default на културата (${pctText(o.pct)} %)` }
 }
 export type Calc = {
   /** Брой семена/м² (слети) */
@@ -83,15 +84,15 @@ export type Calc = {
   manual: boolean
   /** Рапица: кг/дка с 2 знака, само за информация */
   kgDaInfo: number | null
-  /** С преразход (за заявката) */
+  /** С презастъпване (за заявката) */
   kg: number | null
   t: number | null
   packs: number | null
-  /** Без преразход */
+  /** Без презастъпване */
   needT: number | null
   needPacks: number | null
   overagePct: number
-  /** откъде е преразходът (ръчен / обработваемо поле / култура) */
+  /** откъде е презастъпването (ръчен / обработваемо поле / култура) */
   overage: Overage
   tkw: number | null
   germ: number | null

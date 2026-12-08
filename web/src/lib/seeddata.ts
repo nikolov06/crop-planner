@@ -18,7 +18,7 @@ export type Planting = {
   potential_name?: string | null
   /** планирана технология на БЗС (Lin | HO) – от field_planting */
   planned_oil_type?: string | null
-  /** обработваемото поле на БЗС и неговият преразход (слети / редови); null = БЗС без поле */
+  /** обработваемото поле на БЗС и неговото презастъпване (слети / редови); null = БЗС без поле */
   work_field?: WorkFieldOverage | null
 }
 export type PSeed = {
@@ -93,7 +93,7 @@ export async function loadBreeders(): Promise<Breeder[]> {
 }
 
 /**
- * Обработваемото поле на всяко БЗС (field_id → име и преразход слети / редови).
+ * Обработваемото поле на всяко БЗС (field_id → име и презастъпване слети / редови).
  * Преди миграция 20261208120000 колоните липсват – тогава полето е без % (взима се културата).
  */
 export async function loadWorkFieldOverage(): Promise<Map<string, WorkFieldOverage>> {
@@ -154,7 +154,7 @@ export const rateUnitOf = (crop: Crop) => (crop.order_unit === 'kg' ? 'кг/дк
 /** нормата за средната в рекапитулацията: кг/дка за житни, кълняеми/м² за рапица, сем./дка за редовите */
 export const rateForAvg = (crop: Crop, l: SeedLine) => (crop.order_unit === 'kg' ? l.calc.kgDa : Number(l.ps.target_rate))
 
-/** Нужда по сорт за сезона: сума „С преразход“ на БЗС (торби с 1 знак, т с 2 знака) – за сравнението на офертите. */
+/** Нужда по сорт за сезона: сума „С презастъпване“ на БЗС (торби с 1 знак, т с 2 знака) – за сравнението на офертите. */
 export type VarietyNeed = { unit: QtyUnit; qty: number | null; bzs: number; area: number; missing: number; missingWhat: string[] }
 export async function loadSeedNeedByVariety(seasonId: number): Promise<Map<string, VarietyNeed>> {
   const d = await loadSeedData(seasonId)

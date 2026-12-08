@@ -312,7 +312,7 @@ export type PreviewInput = {
   overwrite: boolean
   /** сегашна планирана технология по planting_id (само попълнените) */
   plannedByPlanting?: Map<string, string>
-  /** обработваемо поле (с преразход слети / редови) по field_id на БЗС */
+  /** обработваемо поле (с презастъпване слети / редови) по field_id на БЗС */
   workFields?: Map<string, WorkFieldOverage>
 }
 

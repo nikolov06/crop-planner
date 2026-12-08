@@ -1,4 +1,4 @@
--- СУХА ПРОБА (ROLLBACK): преразход по обработваеми полета от попълнения Excel шаблон.
+-- СУХА ПРОБА (ROLLBACK): презастъпване по обработваеми полета от попълнения Excel шаблон.
 -- Пуска се от корена на проекта (след: python3 -I scripts/gen_overlap_import.py <попълнен.xlsx> import/import_overlap_load.sql):
 --   psql -X -P pager=off -v ON_ERROR_STOP=1 "$(cat supabase/.temp/pooler-url)" -f import/import_overlap_dry.sql > <scratch>/overlap_dry.txt 2>&1
 -- Ако миграцията 20261208120000_work_field_overlap още не е приложена, зарежда се временно в същата транзакция.

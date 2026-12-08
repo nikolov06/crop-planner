@@ -1,4 +1,4 @@
--- Импорт на преразхода по обработваеми полета: мачване, проверка и отчет (без запис).
+-- Импорт на презастъпването по обработваеми полета: мачване, проверка и отчет (без запис).
 -- Вход: временна таблица _overlap_in (row_no, name, solid_raw, row_raw) от import/import_overlap_load.sql.
 -- Ползва се от import/import_overlap_dry.sql и import/import_overlap_apply.sql (\ir).
 -- Ключ: името на обработваемото поле (work_field.name), без разлика в малки/главни букви и излишни интервали; без fuzzy.
@@ -40,7 +40,7 @@ select c.row_no, w.work_field_id, w.name,
  where c.n_in_file = 1 and not c.s_bad and not c.r_bad;
 
 \echo
-\echo '================ ОТЧЕТ: преразход по обработваеми полета ================'
+\echo '================ ОТЧЕТ: презастъпване по обработваеми полета ================'
 select
   (select count(*) from _overlap_in)                                                     as "редове във файла",
   (select count(distinct work_field_id) from _overlap_chk)                              as "съвпаднали полета",

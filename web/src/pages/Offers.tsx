@@ -6,6 +6,8 @@ import { useTable } from '../lib/tablehead'
 import type { ColDef } from '../lib/tablefilter'
 import { loadSeedNeedByVariety, type VarietyNeed } from '../lib/seeddata'
 import { seedCost } from '../lib/seedcalc'
+import { matchByName, normLookalike } from '../lib/normLookalike'
+import { ProductPicker } from '../lib/ProductPicker'
 
 // Оферти от доставчици за ПРЗ, торове и семена: регистриране, редакция, статус, основна/избрана цена по продукт.
 // При семената планът ползва САМО избраната оферта (без резервна най-ниска цена).
@@ -22,7 +24,8 @@ type Draft = { key: string; line_id?: string; product_id: string; price: string;
 const PAGE = 1000
 const STATUS: Record<Status, string> = { received: 'Получена', accepted: 'Приета', rejected: 'Отхвърлена' }
 const fmtP = (n: number) => n.toLocaleString('bg-BG', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
-const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim()
+// търсене без значение главни/малки и латински/кирилски двойници (A/А, P/Р, T/Т …)
+const norm = normLookalike
 const perBase = (price: number, unit: Unit) => (unit === 't' ? price / 1000 : price)
 // торба не се сравнява с маса: най-ниската цена се търси отделно за торби и за кг/т/л
 const unitClass = (u: Unit) => (u === 'pack' ? 'pack' : 'mass')
@@ -33,14 +36,16 @@ const fmtMin = (n: number | null | undefined) => (n == null ? '' : n.toLocaleStr
 let seq = 0
 const nk = () => `k${++seq}`
 
+// Зарежда всички редове на порции. Спира чак на празна порция – така не реже и ако сървърът връща
+// по-малко от PAGE на заявка (лимитът max_rows на Supabase), а не само при 1000.
 async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
   const all: T[] = []
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await build(from, from + PAGE - 1)
+  for (;;) {
+    const { data, error } = await build(all.length, all.length + PAGE - 1)
     if (error) throw new Error(error.message)
     const rows = (data ?? []) as T[]
+    if (rows.length === 0) break
     all.push(...rows)
-    if (rows.length < PAGE) break
   }
   return all
 }
@@ -91,6 +96,7 @@ export default function Offers({ module }: { module: Module }) {
               supabase.from('fertilizer_product').select('product_id,name,form,code').eq('is_active', true).order('name').order('product_id').range(f, t)))
               .map((x) => ({ id: x.product_id, name: x.name, sub: x.code, form: x.form }))
         if (off) return
+        console.info(`[Оферти · ${MODULE_TEXT[module]}] заредени ${cat.length} ${isSeed ? 'активни сорта' : 'активни продукта'} в каталога`)
         setSeasons(list); setProds(cat)
         setSeasonId((cur) => cur ?? list.find((x) => x.is_current)?.season_id ?? list[0]?.season_id ?? null)
       } catch (e) { if (!off) setError((e as Error).message) }
@@ -116,7 +122,7 @@ export default function Offers({ module }: { module: Module }) {
     return () => { off = true }
   }, [seasonId, module, col, reload])
 
-  // семена: нужда по сорт за сезона (сума „С преразход“ от Планиране) – за стойността на всяка оферта
+  // семена: нужда по сорт за сезона (сума „С презастъпване“ от Планиране) – за стойността на всяка оферта
   const [need, setNeed] = useState<Map<string, VarietyNeed> | null>(null)
   useEffect(() => {
     if (!isSeed || seasonId == null) return
@@ -276,33 +282,6 @@ export default function Offers({ module }: { module: Module }) {
   )
 }
 
-// ───────── избор на продукт с търсене ─────────
-function ProductPick({ value, prods, onChange, taken }: { value: string; prods: Prod[]; onChange: (id: string) => void; taken: Set<string> }) {
-  const cur = prods.find((p) => p.id === value)
-  const [text, setText] = useState(cur?.name ?? '')
-  const [open, setOpen] = useState(false)
-  useEffect(() => { setText(prods.find((p) => p.id === value)?.name ?? '') }, [value, prods])
-  const n = norm(text)
-  const list = open ? prods.filter((p) => !n || norm(p.name).includes(n) || norm(p.sub).includes(n)).slice(0, 30) : []
-  return (
-    <span style={{ position: 'relative', display: 'block' }}>
-      <input className="input fi" placeholder="Търси…" value={text} aria-label="Продукт"
-        onChange={(e) => { setText(e.target.value); setOpen(true); if (value) onChange('') }}
-        onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
-      {open && list.length > 0 && (
-        <div className="card" style={{ position: 'absolute', zIndex: 60, left: 0, right: 0, top: '100%', maxHeight: 260, overflow: 'auto' }}>
-          {list.map((p) => (
-            <button key={p.id} type="button" className="nav-item" style={{ color: 'inherit', display: 'block', opacity: taken.has(p.id) ? 0.45 : 1 }}
-              onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(p.id); setText(p.name); setOpen(false) }}>
-              {p.name} {p.sub && <span className="muted" style={{ fontSize: 12 }}>· {p.sub.slice(0, 60)}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-    </span>
-  )
-}
-
 // ───────── оферта: заглавие + редове ─────────
 function OfferModal({ module, seasonId, offer, sups, prods, lines, pid, onClose, onDone, onSuppliers }: {
   module: Module; seasonId: number; offer: Offer | null; sups: Sup[]; prods: Prod[]; lines: Line[]; pid: (l: Line) => string
@@ -321,7 +300,7 @@ function OfferModal({ module, seasonId, offer, sups, prods, lines, pid, onClose,
   })
   const [rows, setRows] = useState<Draft[]>(() => lines.map((l) => ({ key: nk(), line_id: l.offer_line_id, product_id: pid(l), price: String(l.price), unit: l.price_unit, pref: l.is_preferred, min: l.min_qty != null ? String(l.min_qty) : '' })))
   const [paste, setPaste] = useState('')
-  const [pasteMsg, setPasteMsg] = useState<string | null>(null)
+  const [pasteMsg, setPasteMsg] = useState<{ added: number; miss: string[] } | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmDel, setConfirmDel] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -331,22 +310,30 @@ function OfferModal({ module, seasonId, offer, sups, prods, lines, pid, onClose,
 
   function importPaste() {
     const out: Draft[] = []; const miss: string[] = []
-    const byName = new Map(prods.map((p) => [norm(p.name), p]))
+    const inOffer = new Set(taken)
     for (const raw of paste.split('\n')) {
       const t = raw.trim(); if (!t) continue
       const parts = t.split(/\t|;/).map((x) => x.trim())
-      if (parts.length < 2) { miss.push(t); continue }
+      if (parts.length < 2) { miss.push(`${t} – липсва цена (име и цена, разделени с табулация или „;“)`); continue }
       const price = num(parts[1].replace(/[^\d.,]/g, ''))
-      const p = byName.get(norm(parts[0])) ?? prods.find((x) => norm(x.name).startsWith(norm(parts[0])))
-      if (!p || !(price > 0)) { miss.push(parts[0]); continue }
+      const m = matchByName(prods, parts[0])
+      if (m.kind === 'none') { miss.push(`${parts[0]} – няма такъв ${isSeed ? 'сорт' : 'продукт'}`); continue }
+      if (m.kind === 'ambiguous') {
+        miss.push(`${parts[0]} – няколко съвпадения: ${m.candidates.slice(0, 4).map((c) => c.name).join(', ')}${m.candidates.length > 4 ? ` (+${m.candidates.length - 4})` : ''}`)
+        continue
+      }
+      const p = m.item
+      if (!(price > 0)) { miss.push(`${parts[0]} – цената „${parts[1]}“ не е число над 0`); continue }
+      if (inOffer.has(p.id)) { miss.push(`${parts[0]} – „${p.name}“ вече е в офертата`); continue }
       const u = (parts[2] ?? '').toLowerCase()
       const unit: Unit = isSeed
         ? (u.startsWith('торб') || u === 'pack' ? 'pack' : u.startsWith('кг') || u === 'kg' ? 'kg' : u.startsWith('т') || u === 't' ? 't' : defUnit(p.id))
         : u.startsWith('т') || u === 't' ? (isPrz ? 'kg' : 't') : u.startsWith('кг') || u === 'kg' ? 'kg' : u.startsWith('л') || u === 'l' ? 'l' : defUnit(p.id)
-      if (!taken.has(p.id) && !out.some((r) => r.product_id === p.id)) out.push({ key: nk(), product_id: p.id, price: String(price), unit, pref: false, min: '' })
+      inOffer.add(p.id)
+      out.push({ key: nk(), product_id: p.id, price: String(price), unit, pref: false, min: '' })
     }
     setRows((rs) => [...rs, ...out]); setPaste('')
-    setPasteMsg(`Добавени ${out.length} реда${miss.length ? `; не са разпознати (${miss.length}): ${miss.slice(0, 8).join(', ')}${miss.length > 8 ? '…' : ''}` : ''}.`)
+    setPasteMsg({ added: out.length, miss })
   }
 
   async function save() {
@@ -443,12 +430,12 @@ function OfferModal({ module, seasonId, offer, sups, prods, lines, pid, onClose,
 
         <strong>Редове</strong>
         <div style={{ maxHeight: '40vh', overflow: 'auto' }}>
-          <table className="grid">
-            <thead><tr><th>{isSeed ? 'Сорт / хибрид' : 'Продукт'}</th><th className="num" style={{ width: 120 }}>{isSeed ? 'Цена EUR без ДДС' : 'Цена (евро)'}</th><th style={{ width: 110 }}>Единица</th>{isSeed && <th className="num" style={{ width: 110 }}>Мин. количество</th>}<th style={{ width: 80 }} title={isSeed ? 'Офертата, която планът и рекапитулацията ползват за този сорт и сезон' : 'Цената, която се ползва в плана за този продукт и сезон'}>{isSeed ? 'Избрана' : 'Основна'}</th><th style={{ width: 40 }} /></tr></thead>
+          <table className="grid offer-lines">
+            <thead><tr><th style={{ width: '45%' }}>{isSeed ? 'Сорт / хибрид' : 'Продукт'}</th><th className="num" style={{ width: 120 }}>{isSeed ? 'Цена EUR без ДДС' : 'Цена (евро)'}</th><th style={{ width: 110 }}>Единица</th>{isSeed && <th className="num" style={{ width: 110 }}>Мин. количество</th>}<th style={{ width: 80 }} title={isSeed ? 'Офертата, която планът и рекапитулацията ползват за този сорт и сезон' : 'Цената, която се ползва в плана за този продукт и сезон'}>{isSeed ? 'Избрана' : 'Основна'}</th><th style={{ width: 40 }} /></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.key}>
-                  <td><ProductPick value={r.product_id} prods={prods} taken={taken} onChange={(id) => upd(r.key, { product_id: id, ...(id ? { unit: defUnit(id) } : {}) })} /></td>
+                  <td><ProductPicker value={r.product_id} prods={prods} taken={taken} withSub={isPrz} label={isSeed ? 'Сорт / хибрид' : 'Продукт'} onChange={(id) => upd(r.key, { product_id: id, ...(id ? { unit: defUnit(id) } : {}) })} /></td>
                   <td className="num"><input className="input fi" style={{ textAlign: 'right' }} inputMode="decimal" aria-label="Цена" value={r.price} onChange={(e) => upd(r.key, { price: e.target.value.replace(',', '.') })} /></td>
                   <td>
                     <select className="input fi" aria-label="Единица" value={r.unit} onChange={(e) => upd(r.key, { unit: e.target.value as Unit })}>
@@ -472,10 +459,15 @@ function OfferModal({ module, seasonId, offer, sups, prods, lines, pid, onClose,
         <details>
           <summary style={{ cursor: 'pointer' }}>Постави редове от Excel</summary>
           <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
-            <span className="muted" style={{ fontSize: 13 }}>Всеки ред: {isSeed ? 'сорт' : 'продукт'}, цена и (по избор) единица{isSeed ? ' (торба, т, кг)' : ''} – разделени с табулация или „;“. Продуктът се разпознава по име.</span>
+            <span className="muted" style={{ fontSize: 13 }}>Всеки ред: {isSeed ? 'сорт' : 'продукт'}, цена и (по избор) единица{isSeed ? ' (торба, т, кг)' : ''} – разделени с табулация или „;“. {isSeed ? 'Сортът' : 'Продуктът'} се разпознава по име (без значение главни/малки и латински/кирилски двойници) – точно или по единственото име, което започва така.</span>
             <textarea className="input" rows={5} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={isSeed ? 'P64 LE 280\t182,00\tторба\nАвеню\t640\tт' : 'БЕЛКАР\t18,50\tл\nПРОТИОСТАР\t42,00\tл'} />
             <div><button className="btn outline" onClick={importPaste} disabled={!paste.trim()}>Добави от текста</button></div>
-            {pasteMsg && <span className="muted">{pasteMsg}</span>}
+            {pasteMsg && <span className="muted">Добавени {pasteMsg.added} реда{pasteMsg.miss.length ? `; неразпознати – ${pasteMsg.miss.length}:` : '.'}</span>}
+            {pasteMsg && pasteMsg.miss.length > 0 && (
+              <ul className="banner warn" style={{ margin: 0, paddingLeft: 28, maxHeight: 180, overflow: 'auto' }} aria-label="Неразпознати редове">
+                {pasteMsg.miss.map((m, i) => <li key={i}>{m}</li>)}
+              </ul>
+            )}
           </div>
         </details>
 
@@ -608,7 +600,7 @@ function SeedCompare({ offers, lines, supName, prodById, q, need, onPick }: {
         <thead>
           <tr>
             <th>Култура</th><th>Сорт / хибрид</th>
-            <th className="num" title="Сума „С преразход“ по БЗС за сезона (Планиране семена). Под цената на всяка оферта е стойността за това количество.">Нужда</th>
+            <th className="num" title="Сума „С презастъпване“ по БЗС за сезона (Планиране семена). Под цената на всяка оферта е стойността за това количество.">Нужда</th>
             {cols.map((o) => (
               <th key={o.offer_id} className="num">{supName.get(o.supplier_id) ?? '—'}<br />
                 <span className="muted" style={{ fontWeight: 400 }}>{o.offer_date}{o.valid_until ? ` · до ${o.valid_until}` : ''}{o.status === 'accepted' ? ' · приета' : ''}</span></th>
@@ -659,7 +651,7 @@ function SeedCompare({ offers, lines, supName, prodById, q, need, onPick }: {
           {vars.length === 0 && <tr><td colSpan={cols.length + 4} className="empty">Няма сортове по това търсене.</td></tr>}
         </tbody>
       </table>
-      <div className="muted pad" style={{ fontSize: 13 }}>◉ = избрана (планът и рекапитулацията ползват нея). Зелено = най-ниска цена; торба и т/кг се сравняват отделно. „Нужда“ = сума „С преразход“ по БЗС за сезона; под всяка цена е стойността за цялото количество (без закръгляне до торба по база). Отхвърлените оферти не се показват.</div>
+      <div className="muted pad" style={{ fontSize: 13 }}>◉ = избрана (планът и рекапитулацията ползват нея). Зелено = най-ниска цена; торба и т/кг се сравняват отделно. „Нужда“ = сума „С презастъпване“ по БЗС за сезона; под всяка цена е стойността за цялото количество (без закръгляне до торба по база). Отхвърлените оферти не се показват.</div>
     </div>
   )
 }

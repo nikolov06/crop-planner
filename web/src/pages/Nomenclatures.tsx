@@ -7,7 +7,7 @@ import { herbLabel } from '../lib/seedtech'
 import { mixText } from '../lib/soil'
 import Users from './Users'
 
-type Col = { key: string; label: string; num?: boolean; bool?: boolean; /** знаци след десетичната запетая (bg-BG); без него – както е в базата */ dec?: number }
+type Col = { key: string; label: string; num?: boolean; bool?: boolean; /** знаци след десетичната запетая (bg-BG); без него – както е в базата */ dec?: number; /** дълъг текст – пренася се на редове, вместо да разпъва таблицата */ wrap?: boolean }
 type Opt = { value: string; label: string }
 type Fk = { table: string; id: string; select: string; order: string; label: (r: Record<string, unknown>) => string }
 type Field = {
@@ -45,7 +45,7 @@ const NOMS: Nom[] = [
     cols: [
       { key: 'name_bg', label: 'Култура' }, { key: 'name_en', label: 'Англ.' }, { key: 'crop_group', label: 'Група' },
       { key: 'culture_code', label: 'Код' }, { key: 'short_name', label: 'Кратко' }, { key: 'seeding_method', label: 'Сеитба' },
-      { key: 'rate_basis', label: 'Норма по' }, { key: 'order_unit', label: 'Ед. поръчка' }, { key: 'seed_overage_pct', label: 'Преразход, %', num: true, dec: 2 },
+      { key: 'rate_basis', label: 'Норма по' }, { key: 'order_unit', label: 'Ед. поръчка' }, { key: 'seed_overage_pct', label: '% Презастъпване', num: true, dec: 2 },
       { key: 'default_seeds_per_pack', label: 'Семена в торба', num: true } ],
     fields: [
       { key: 'name_bg', label: 'Култура', type: 'text', required: true }, { key: 'name_en', label: 'Англ. име', type: 'text' },
@@ -55,7 +55,7 @@ const NOMS: Nom[] = [
         options: [{ value: 'solid', label: 'Плътна (solid)' }, { value: 'row', label: 'Редова (row)' }] },
       { key: 'order_unit', label: 'Единица за поръчка', type: 'select', options: [{ value: 'kg', label: 'кг' }, { value: 'packs', label: 'торби' }] },
       { key: 'default_seeds_per_pack', label: 'Семена в торба (по подразбиране)', type: 'num' },
-      { key: 'seed_overage_pct', label: 'Преразход, %', type: 'num', hint: 'Добавя се към нуждата от семена за заявката (напр. 3 % житни, 1,5 % слънчоглед).' }, { key: 'rate_rounding_step', label: 'Стъпка на закръгляване', type: 'num' },
+      { key: 'seed_overage_pct', label: '% Презастъпване', type: 'num', hint: 'Добавя се към нуждата от семена за заявката (напр. 3 % житни, 1,5 % слънчоглед).' }, { key: 'rate_rounding_step', label: 'Стъпка на закръгляване', type: 'num' },
       BOOL_ACTIVE() ],
     nameOf: (r) => String(r.name_bg),
     beforeSave: (p) => {
@@ -175,16 +175,17 @@ const NOMS: Nom[] = [
       BOOL_ACTIVE('Активна')],
     nameOf: (r) => String(r.name) },
   { id: 'work_field', label: 'Обработваеми полета', table: 'work_field', pk: 'work_field_id', order: 'name', orgScoped: true,
-    cols: [{ key: 'name', label: 'Име (латиница)' }, { key: 'name_bg', label: 'Име (кирилица)' },
+    cols: [{ key: 'name', label: 'Име (латиница)' },
+      { key: 'overlap_solid_pct', label: '% Презастъпване слети', num: true, dec: 2 }, { key: 'overlap_row_pct', label: '% Презастъпване редови', num: true, dec: 2 },
+      { key: 'name_bg', label: 'Име (кирилица)' },
       { key: 'soil_dom', label: 'Тип почва' }, { key: 'soil_tex', label: 'Механичен състав' }, { key: 'soil_dep', label: 'Дълбочина' },
-      { key: 'soil_is_mixed', label: 'Смесено', bool: true }, { key: 'soil_mix', label: 'Почви по картата (дял)' },
-      { key: 'overlap_solid_pct', label: 'Преразход слети, %', num: true, dec: 2 }, { key: 'overlap_row_pct', label: 'Преразход редови, %', num: true, dec: 2 }],
+      { key: 'soil_is_mixed', label: 'Смесено', bool: true }, { key: 'soil_mix', label: 'Почви по картата (дял)', wrap: true }],
     select: 'work_field_id,organization_id,name,name_bg,overlap_solid_pct,overlap_row_pct,soil_is_mixed,dom:soil_type!work_field_dom_soil_type_fk(name_bg),tex:soil_texture_class(name_bg),dep:soil_depth_class(name_bg),soils:work_field_soil(share_pct,st:soil_type(name_bg))',
     fields: [{ key: 'name', label: 'Име (латиница)', type: 'text', required: true }, { key: 'name_bg', label: 'Име (кирилица)', type: 'text' },
-      { key: 'overlap_solid_pct', label: 'Преразход слети, %', type: 'num', range: [0, 50],
-        hint: 'Преразход (презастъпване) за слетите култури – пшеница, ечемик, рапица; 0–50. Празно = default на културата. Ръчният % на реда в Планиране семена е с предимство.' },
-      { key: 'overlap_row_pct', label: 'Преразход редови, %', type: 'num', range: [0, 50],
-        hint: 'Преразход (презастъпване) за редовите култури – слънчоглед, царевица, сорго; 0–50. Празно = default на културата.' }],
+      { key: 'overlap_solid_pct', label: '% Презастъпване слети', type: 'num', range: [0, 50],
+        hint: 'Презастъпване за слетите култури – пшеница, ечемик, рапица; 0–50. Празно = default на културата. Ръчният % на реда в Планиране семена е с предимство.' },
+      { key: 'overlap_row_pct', label: '% Презастъпване редови', type: 'num', range: [0, 50],
+        hint: 'Презастъпване за редовите култури – слънчоглед, царевица, сорго; 0–50. Празно = default на културата.' }],
     nameOf: (r) => String(r.name) },
   { id: 'fert_stage', label: 'Етапи на торене', table: 'fertilization_stage', pk: 'stage_id', order: 'sort_order',
     cols: [
@@ -565,7 +566,7 @@ export default function Nomenclatures({ isAdmin = false, isSuper = false, myUser
           {error && <div className="banner err" role="alert">Грешка: {error}</div>}
           {tbl.bar}
           <div className="card">
-            <table className="grid narrow">
+            <table className="grid narrow fit">
               <thead>
                 <tr>
                   <th aria-label="Действия" style={{ width: 84 }}></th>
@@ -582,7 +583,7 @@ export default function Nomenclatures({ isAdmin = false, isSuper = false, myUser
                     {sel.cols.map((c) => {
                       const v = getVal(r, c.key)
                       return (
-                        <td key={c.key} className={c.num ? 'num' : ''}>
+                        <td key={c.key} className={[c.num ? 'num' : '', c.wrap ? 'wrap' : ''].filter(Boolean).join(' ')}>
                           {c.bool ? (v ? <span className="chip ok">Да</span> : <span className="chip">Не</span>) : v == null || v === '' ? <span className="empty">—</span> : c.key === 'seeds_eff' && r.seeds_per_pack == null ? <>{String(v)} <span className="muted" title="Стойност по подразбиране за културата">(по подр.)</span></> : textOf(v, c)}
                         </td>
                       )

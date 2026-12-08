@@ -1,4 +1,4 @@
--- РЕАЛЕН ИМПОРТ (COMMIT): преразход по обработваеми полета от попълнения Excel шаблон.
+-- РЕАЛЕН ИМПОРТ (COMMIT): презастъпване по обработваеми полета от попълнения Excel шаблон.
 -- Само след успешна суха проба (import/import_overlap_dry.sql), изрично „да“ и приложена миграция 20261208120000_work_field_overlap:
 --   psql -X -P pager=off -v ON_ERROR_STOP=1 "$(cat supabase/.temp/pooler-url)" -f import/import_overlap_apply.sql > <scratch>/overlap_apply.txt 2>&1
 -- Отказва (без запис), ако има непознати, двусмислени или повторени имена или невалидни стойности.
