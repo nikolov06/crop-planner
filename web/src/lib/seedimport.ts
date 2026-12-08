@@ -2,7 +2,7 @@
 // съпоставяне на БЗС и сортове, статус на всеки ред. Без React и без Supabase – за да се тества с node --test.
 
 import { parseCsv, type Table } from './tableread.ts'
-import { calcRow, type Batch, type Calc, type Crop, type Variety } from './seedcalc.ts'
+import { calcRow, type Batch, type Calc, type Crop, type Variety, type WorkFieldOverage } from './seedcalc.ts'
 import { parseOilType, planMatch, type OilType, type PlanMatch } from './seedtech.ts'
 
 // ───────── Нормализиране ─────────
@@ -312,6 +312,8 @@ export type PreviewInput = {
   overwrite: boolean
   /** сегашна планирана технология по planting_id (само попълнените) */
   plannedByPlanting?: Map<string, string>
+  /** обработваемо поле (с презастъпване слети / редови) по field_id на БЗС */
+  workFields?: Map<string, WorkFieldOverage>
 }
 
 export function buildPreview(inp: PreviewInput): PreviewRow[] {
@@ -398,7 +400,7 @@ export function buildPreview(inp: PreviewInput): PreviewRow[] {
     let calc: Calc | null = null
     if (crop && variety && rate && planting && (planting.planted_area_da ?? 0) > 0) {
       const keepBatch = seeds.length === 1 && old.variety_id === variety.variety_id && old.batch_id ? inp.batches.get(old.batch_id) : undefined
-      calc = calcRow(crop, { area_da: Number(planting.planted_area_da), target_rate: rate, overage_pct: keepBatch ? old.overage_pct : null }, keepBatch, variety)
+      calc = calcRow(crop, { area_da: Number(planting.planted_area_da), target_rate: rate, overage_pct: keepBatch ? old.overage_pct : null }, keepBatch, variety, inp.workFields?.get(planting.field_id))
     }
 
     return {

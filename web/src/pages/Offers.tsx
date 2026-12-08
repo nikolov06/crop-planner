@@ -122,7 +122,7 @@ export default function Offers({ module }: { module: Module }) {
     return () => { off = true }
   }, [seasonId, module, col, reload])
 
-  // семена: нужда по сорт за сезона (сума „С преразход“ от Планиране) – за стойността на всяка оферта
+  // семена: нужда по сорт за сезона (сума „С презастъпване“ от Планиране) – за стойността на всяка оферта
   const [need, setNeed] = useState<Map<string, VarietyNeed> | null>(null)
   useEffect(() => {
     if (!isSeed || seasonId == null) return
@@ -600,7 +600,7 @@ function SeedCompare({ offers, lines, supName, prodById, q, need, onPick }: {
         <thead>
           <tr>
             <th>Култура</th><th>Сорт / хибрид</th>
-            <th className="num" title="Сума „С преразход“ по БЗС за сезона (Планиране семена). Под цената на всяка оферта е стойността за това количество.">Нужда</th>
+            <th className="num" title="Сума „С презастъпване“ по БЗС за сезона (Планиране семена). Под цената на всяка оферта е стойността за това количество.">Нужда</th>
             {cols.map((o) => (
               <th key={o.offer_id} className="num">{supName.get(o.supplier_id) ?? '—'}<br />
                 <span className="muted" style={{ fontWeight: 400 }}>{o.offer_date}{o.valid_until ? ` · до ${o.valid_until}` : ''}{o.status === 'accepted' ? ' · приета' : ''}</span></th>
@@ -651,7 +651,7 @@ function SeedCompare({ offers, lines, supName, prodById, q, need, onPick }: {
           {vars.length === 0 && <tr><td colSpan={cols.length + 4} className="empty">Няма сортове по това търсене.</td></tr>}
         </tbody>
       </table>
-      <div className="muted pad" style={{ fontSize: 13 }}>◉ = избрана (планът и рекапитулацията ползват нея). Зелено = най-ниска цена; торба и т/кг се сравняват отделно. „Нужда“ = сума „С преразход“ по БЗС за сезона; под всяка цена е стойността за цялото количество (без закръгляне до торба по база). Отхвърлените оферти не се показват.</div>
+      <div className="muted pad" style={{ fontSize: 13 }}>◉ = избрана (планът и рекапитулацията ползват нея). Зелено = най-ниска цена; торба и т/кг се сравняват отделно. „Нужда“ = сума „С презастъпване“ по БЗС за сезона; под всяка цена е стойността за цялото количество (без закръгляне до торба по база). Отхвърлените оферти не се показват.</div>
     </div>
   )
 }
