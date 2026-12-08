@@ -10,6 +10,7 @@
 //   торби = сем./дка × дка ÷ семена в торба. Нужна е само кълняемостта; МХЗ – само за кг/дка (2 знака, информативно).
 // Редови (слънчоглед, царевица, сорго): торби = сем./дка × площ ÷ семена в торба (× преразход).
 // МХЗ и кълняемост: БЗС → партида → сорт.
+// Преразход: ръчен на реда → обработваемо поле (слети/редови според културата) → културата → 0 (effectiveOverage).
 
 export type Crop = {
   crop_id: string
@@ -48,6 +49,29 @@ export type SeedInput = {
   rate_kg_da_manual?: number | null
 }
 export type Source = 'bzs' | 'batch' | 'variety' | null
+/** Преразход (презастъпване) на обработваемото поле на БЗС – отделно за слети и редови култури. */
+export type WorkFieldOverage = { name: string; solid: number | null; row: number | null }
+export type OverageSource = 'manual' | 'work_field' | 'crop'
+export type Overage = { pct: number; source: OverageSource; workField: string | null; kind: 'solid' | 'row' | null }
+
+/**
+ * Ефективен преразход, % – същият приоритет като v_seed_calc:
+ * 1. ръчен на реда; 2. на обработваемото поле според типа на културата (слети / редови);
+ * 3. default на културата; иначе 0. Празна колона на полето или БЗС без поле → културата.
+ */
+export function effectiveOverage(crop: Pick<Crop, 'seeding_method' | 'seed_overage_pct'>, manual: number | null | undefined, wf?: WorkFieldOverage | null): Overage {
+  const kind = crop.seeding_method
+  if (manual != null) return { pct: Number(manual), source: 'manual', workField: wf?.name ?? null, kind }
+  const w = !wf || !kind ? null : kind === 'solid' ? wf.solid : wf.row
+  if (w != null) return { pct: Number(w), source: 'work_field', workField: wf?.name ?? null, kind }
+  return { pct: Number(crop.seed_overage_pct ?? 0), source: 'crop', workField: wf?.name ?? null, kind }
+}
+/** Буквата до % (Р / П / К) и обяснението за tooltip-а. */
+export function overageMark(o: Overage): { letter: string; title: string } {
+  if (o.source === 'manual') return { letter: 'Р', title: 'Ръчен преразход (презастъпване) за реда' }
+  if (o.source === 'work_field') return { letter: 'П', title: `Преразход (презастъпване) от обработваемо поле ${o.workField ?? ''} – ${o.kind === 'solid' ? 'слети' : 'редови'}` }
+  return { letter: 'К', title: 'Преразход (презастъпване) – default на културата' }
+}
 export type Calc = {
   /** Брой семена/м² (слети) */
   totalSeedsM2: number | null
@@ -67,6 +91,8 @@ export type Calc = {
   needT: number | null
   needPacks: number | null
   overagePct: number
+  /** откъде е преразходът (ръчен / обработваемо поле / култура) */
+  overage: Overage
   tkw: number | null
   germ: number | null
   tkwSource: Source
@@ -87,8 +113,9 @@ export const totalSeeds = (germSeedsM2: number, germPct: number) => Math.ceil(cl
 export const kgPerDa = (seedsM2: number, tkw: number, step = 1) =>
   Number((Math.round(clean((seedsM2 * tkw) / 1000 / step)) * step).toFixed(6))
 
-export function calcRow(crop: Crop, ps: SeedInput, b: Batch | undefined, v?: Variety): Calc {
-  const ov = Number(ps.overage_pct ?? crop.seed_overage_pct ?? 0)
+export function calcRow(crop: Crop, ps: SeedInput, b: Batch | undefined, v?: Variety, wf?: WorkFieldOverage | null): Calc {
+  const overage = effectiveOverage(crop, ps.overage_pct, wf)
+  const ov = overage.pct
   const k = 1 + ov / 100
   const spp = b?.seeds_per_pack ?? v?.seeds_per_pack ?? crop.default_seeds_per_pack
   const pick = (own: number | null | undefined, bv: number | null | undefined, vv: number | null | undefined): [number | null, Source] =>
@@ -98,7 +125,7 @@ export function calcRow(crop: Crop, ps: SeedInput, b: Batch | undefined, v?: Var
   const out: Calc = {
     totalSeedsM2: null, kgDa: null, kgDaCalc: null, manual: false, kgDaInfo: null,
     kg: null, t: null, packs: null, needT: null, needPacks: null,
-    overagePct: ov, tkw, germ, tkwSource, germSource, missing: false, missingWhat: [],
+    overagePct: ov, overage, tkw, germ, tkwSource, germSource, missing: false, missingWhat: [],
   }
   const miss = (...what: (string | false)[]) => { out.missing = true; out.missingWhat = what.filter((w): w is string => !!w); return out }
   const area = Number(ps.area_da)

@@ -1,7 +1,7 @@
 // Формулите за семена (сверени с Excel сеитбооборота) и рекапитулацията. Пускане: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { calcRow, totalSeeds, kgPerDa, seedCost, round1, type Crop } from './seedcalc.ts'
+import { calcRow, effectiveOverage, overageMark, totalSeeds, kgPerDa, seedCost, round1, type Crop, type WorkFieldOverage } from './seedcalc.ts'
 import { buildSeedRecap, cropTotals, orderLines, type RecapInput } from './seedrecap.ts'
 
 const crop = (o: Partial<Crop>): Crop => ({
@@ -196,4 +196,63 @@ test('Excel „Заявка“: общо по култура през базит
   assert.equal(sun.value, 9 * 165); assert.equal(sun.valuePartial, false)
   const barley = t[0]
   assert.equal(barley.order, 3.02); assert.equal(barley.value, 597); assert.equal(barley.valuePartial, true)
+})
+
+// ---------- Преразход: ръчен → обработваемо поле (слети / редови) → култура ----------
+const WHEAT = crop({ name_bg: 'ПШЕНИЦА' })
+const CORN = crop({ name_bg: 'ЦАРЕВИЦА', seeding_method: 'row', rate_basis: 'seeds_da', order_unit: 'packs', default_seeds_per_pack: 50_000, seed_overage_pct: 1.5 })
+const WF_BOTH: WorkFieldOverage = { name: 'Topchalyka 1 i 2', solid: 4.25, row: 2.5 }
+const WF_SOLID: WorkFieldOverage = { name: 'Kaba', solid: 6, row: null }
+const WF_NONE: WorkFieldOverage = { name: 'Prazno', solid: null, row: null }
+
+test('преразход: поле с двата % – пшеница → слети, слънчоглед → редови', () => {
+  assert.deepEqual(effectiveOverage(WHEAT, null, WF_BOTH), { pct: 4.25, source: 'work_field', workField: 'Topchalyka 1 i 2', kind: 'solid' })
+  assert.deepEqual(effectiveOverage(SUN, null, WF_BOTH), { pct: 2.5, source: 'work_field', workField: 'Topchalyka 1 i 2', kind: 'row' })
+})
+
+test('преразход: поле само със слети % – царевица → default на културата', () => {
+  const o = effectiveOverage(CORN, null, WF_SOLID)
+  assert.equal(o.pct, 1.5); assert.equal(o.source, 'crop')
+})
+
+test('преразход: поле без % и БЗС без обработваемо поле → default на културата', () => {
+  assert.equal(effectiveOverage(BARLEY, null, WF_NONE).pct, 3)
+  assert.equal(effectiveOverage(BARLEY, null, WF_NONE).source, 'crop')
+  assert.deepEqual(effectiveOverage(BARLEY, null, null), { pct: 3, source: 'crop', workField: null, kind: 'solid' })
+  assert.equal(effectiveOverage(BARLEY, null, undefined).pct, 3)
+  assert.equal(effectiveOverage(crop({ seed_overage_pct: null }), null, null).pct, 0)
+})
+
+test('преразход: ръчният % печели (и 0 е ръчна стойност); изчистеният връща към полето', () => {
+  assert.deepEqual(effectiveOverage(WHEAT, 7, WF_BOTH), { pct: 7, source: 'manual', workField: 'Topchalyka 1 i 2', kind: 'solid' })
+  assert.equal(effectiveOverage(SUN, 0, WF_BOTH).pct, 0)
+  assert.equal(effectiveOverage(SUN, 0, WF_BOTH).source, 'manual')
+  assert.equal(effectiveOverage(WHEAT, null, WF_BOTH).source, 'work_field')
+  assert.equal(effectiveOverage(WHEAT, 0, null).source, 'manual')
+})
+
+test('преразход: рапица е слята → слети %; 0 на полето е валидна стойност', () => {
+  assert.equal(effectiveOverage(RAPE, null, WF_BOTH).pct, 4.25)
+  const o = effectiveOverage(WHEAT, null, { name: 'Nula', solid: 0, row: 0 })
+  assert.equal(o.pct, 0); assert.equal(o.source, 'work_field')
+})
+
+test('преразход: calcRow смята „с преразход“ с % на обработваемото поле', () => {
+  // пшеница: 22 кг/дка × 100 дка = 2,2 т; × 1,0425
+  const w = calcRow(WHEAT, { area_da: 100, target_rate: 500, overage_pct: null, tkw_g: 42.5, germination_pct: 95 }, undefined, undefined, WF_BOTH)
+  assert.equal(w.overagePct, 4.25); assert.equal(w.overage.source, 'work_field')
+  assert.equal(w.needT, 2.2); assert.equal(Number(w.t!.toFixed(6)), 2.2935)
+  // слънчоглед: 7000 сем./дка × 300 дка ÷ 150 000 = 14 торби; × 1,025 = 14,35
+  const s = calcRow(SUN, { area_da: 300, target_rate: 7000, overage_pct: null }, undefined, undefined, WF_BOTH)
+  assert.equal(s.needPacks, 14); assert.equal(Number(s.packs!.toFixed(6)), 14.35)
+  // без поле – както досега (културата)
+  const s0 = calcRow(SUN, { area_da: 300, target_rate: 7000, overage_pct: null }, undefined)
+  assert.equal(s0.overagePct, 1.5); assert.equal(s0.overage.source, 'crop')
+})
+
+test('преразход: маркер Р / П / К и tooltip', () => {
+  assert.deepEqual(overageMark(effectiveOverage(WHEAT, 7, WF_BOTH)), { letter: 'Р', title: 'Ръчен преразход (презастъпване) за реда' })
+  assert.deepEqual(overageMark(effectiveOverage(SUN, null, WF_BOTH)), { letter: 'П', title: 'Преразход (презастъпване) от обработваемо поле Topchalyka 1 i 2 – редови' })
+  assert.deepEqual(overageMark(effectiveOverage(RAPE, null, WF_BOTH)), { letter: 'П', title: 'Преразход (презастъпване) от обработваемо поле Topchalyka 1 i 2 – слети' })
+  assert.equal(overageMark(effectiveOverage(CORN, null, WF_SOLID)).letter, 'К')
 })

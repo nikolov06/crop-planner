@@ -1,11 +1,13 @@
 // Данни за „Планиране семена“ и рекапитулацията: БЗС, семена, култури, сортове, партиди и избраните оферти.
 import { supabase } from './supabase'
 import type { Breeder } from './seedtech'
-import { calcRow, round1, round2, seedCost, type Batch, type Calc, type Crop, type QtyUnit, type SeedPrice, type Variety } from './seedcalc'
+import { calcRow, round1, round2, seedCost, type Batch, type Calc, type Crop, type QtyUnit, type SeedPrice, type Variety, type WorkFieldOverage } from './seedcalc'
 
 export type Planting = {
   planting_id: string
   organization_id: string
+  /** БЗС (field) – за обработваемото поле */
+  field_id?: string
   field_name: string
   company_name: string | null
   farm_base_name: string | null
@@ -16,6 +18,8 @@ export type Planting = {
   potential_name?: string | null
   /** планирана технология на БЗС (Lin | HO) – от field_planting */
   planned_oil_type?: string | null
+  /** обработваемото поле на БЗС и неговият преразход (слети / редови); null = БЗС без поле */
+  work_field?: WorkFieldOverage | null
 }
 export type PSeed = {
   planting_seed_id: string
@@ -65,11 +69,15 @@ export async function loadSeedData(seasonId: number) {
   const withSeeding = new Set(crops.map((c) => c.crop_id))
   const plantings = (await fetchAll<Planting>((f, t) =>
     supabase.from('v_planting_context')
-      .select('planting_id,organization_id,field_name,company_name,farm_base_name,crop_id,crop_name,planted_area_da,potential_name')
+      .select('planting_id,organization_id,field_id,field_name,company_name,farm_base_name,crop_id,crop_name,planted_area_da,potential_name')
       .eq('season_id', seasonId).eq('role', 'main').order('field_name').order('planting_id').range(f, t)))
     .filter((p) => withSeeding.has(p.crop_id))
   const planned = await loadPlannedTech()
-  for (const p of plantings) p.planned_oil_type = planned.get(p.planting_id) ?? null
+  const wfByField = await loadWorkFieldOverage()
+  for (const p of plantings) {
+    p.planned_oil_type = planned.get(p.planting_id) ?? null
+    p.work_field = p.field_id ? wfByField.get(p.field_id) ?? null : null
+  }
   const ids = new Set(plantings.map((p) => p.planting_id))
   const pseeds = (await fetchAll<PSeed>((f, t) => supabase.from('planting_seed').select('*').order('planting_seed_id').range(f, t)))
     .filter((s) => ids.has(s.planting_id) && (s.source ?? 'plan') === 'plan') // историята от AgroVIR не е план
@@ -82,6 +90,24 @@ export async function loadSeedData(seasonId: number) {
 export async function loadBreeders(): Promise<Breeder[]> {
   const r = await supabase.from('seed_breeder').select('breeder_id,name,short_name,prefixes,aliases,is_active').order('name')
   return r.error ? [] : ((r.data ?? []) as Breeder[])
+}
+
+/**
+ * Обработваемото поле на всяко БЗС (field_id → име и преразход слети / редови).
+ * Преди миграция 20261208120000 колоните липсват – тогава полето е без % (взима се културата).
+ */
+export async function loadWorkFieldOverage(): Promise<Map<string, WorkFieldOverage>> {
+  type WF = { work_field_id: string; name: string; overlap_solid_pct?: number | null; overlap_row_pct?: number | null }
+  const sel = (cols: string) => fetchAll<WF>((f, t) => supabase.from('work_field').select(cols).order('work_field_id').range(f, t))
+  const [wfs, fields] = await Promise.all([
+    sel('work_field_id,name,overlap_solid_pct,overlap_row_pct').catch(() => sel('work_field_id,name')),
+    fetchAll<{ field_id: string; work_field_id: string | null }>((f, t) => supabase.from('field').select('field_id,work_field_id').order('field_id').range(f, t)),
+  ])
+  const num = (x: number | null | undefined) => (x == null ? null : Number(x))
+  const byId = new Map(wfs.map((w) => [w.work_field_id, { name: w.name, solid: num(w.overlap_solid_pct), row: num(w.overlap_row_pct) }]))
+  const out = new Map<string, WorkFieldOverage>()
+  for (const f of fields) { const w = f.work_field_id ? byId.get(f.work_field_id) : undefined; if (w) out.set(f.field_id, w) }
+  return out
 }
 
 /** Планирана технология на БЗС (само попълнените). */
@@ -113,8 +139,8 @@ export type SeedLine = {
   value: number | null
   mismatch: boolean
 }
-export function seedLine(crop: Crop, ps: PSeed, b: Batch | undefined, v: Variety | undefined, price: SeedPrice | undefined): SeedLine {
-  const calc = calcRow(crop, ps, b, v)
+export function seedLine(crop: Crop, ps: PSeed, b: Batch | undefined, v: Variety | undefined, price: SeedPrice | undefined, wf?: WorkFieldOverage | null): SeedLine {
+  const calc = calcRow(crop, ps, b, v, wf)
   const unit: QtyUnit = crop.order_unit === 'packs' ? 'packs' : 't'
   const r = unit === 'packs' ? round1 : round2
   const need = unit === 'packs' ? calc.needPacks : calc.needT
@@ -140,7 +166,7 @@ export async function loadSeedNeedByVariety(seasonId: number): Promise<Map<strin
   for (const ps of d.pseeds) {
     const p = plById.get(ps.planting_id); const crop = p ? cropById.get(p.crop_id) : undefined
     if (!p || !crop) continue
-    const l = seedLine(crop, ps, ps.batch_id ? batchById.get(ps.batch_id) : undefined, varById.get(ps.variety_id), undefined)
+    const l = seedLine(crop, ps, ps.batch_id ? batchById.get(ps.batch_id) : undefined, varById.get(ps.variety_id), undefined, p.work_field)
     const x = out.get(ps.variety_id) ?? { unit: l.unit, qty: null, bzs: 0, area: 0, missing: 0, missingWhat: [] }
     x.bzs++; x.area += Number(ps.area_da)
     if (l.withOverage == null) { x.missing++; for (const w of l.calc.missingWhat) if (!x.missingWhat.includes(w)) x.missingWhat.push(w) }

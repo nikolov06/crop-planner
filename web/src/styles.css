@@ -355,3 +355,8 @@ table.grid th button.th-funnel.on { color: var(--ink); }
 .tf-foot { display: flex; justify-content: space-between; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--border-soft); }
 .tbl-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 8px; }
 .tbl-clear { display: inline-flex; align-items: center; gap: 6px; }
+/* преразход: Р = ръчен, П = от обработваемото поле, К = от културата */
+.ov-mark { display: inline-block; min-width: 14px; font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; border-radius: 3px; padding: 0 2px; vertical-align: 1px; cursor: help; }
+.ov-mark.ov-manual { background: #e8f0ff; color: #2949a6; }
+.ov-mark.ov-work_field { background: var(--ok-strong-bg); color: var(--ok-ink); }
+.ov-mark.ov-crop { background: var(--surface-chip); color: var(--muted, #666); }

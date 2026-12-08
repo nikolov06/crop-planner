@@ -4,8 +4,8 @@ import { supabase } from '../lib/supabase'
 import { fmtArea, fmtInt, cropLabel } from '../lib/format'
 import { readTableSheets, type Table } from '../lib/tableread'
 import { downloadXlsx } from '../lib/xlsx'
-import { type Batch, type Crop, type Variety } from '../lib/seedcalc'
-import { loadPlannedTech } from '../lib/seeddata'
+import { type Batch, type Crop, type Variety, type WorkFieldOverage } from '../lib/seedcalc'
+import { loadPlannedTech, loadWorkFieldOverage } from '../lib/seeddata'
 import {
   COL_LABEL, buildBzsIndex, buildPreview, buildVarietyIndex, chatGptInstruction, detectColumns, extractLines, findHeaderRow,
   hybridGroups, parsePasted, summarize, toCropRate, parseNum, varietyKey,
@@ -46,6 +46,7 @@ export default function SeedImport({ defaults, onClose, onDone }: {
   const [aliases, setAliases] = useState<AliasRow[]>([])
   const [fieldAliases, setFieldAliases] = useState<FieldAlias[]>([])
   const [seeds, setSeeds] = useState<SeedRow[]>([])
+  const [workFields, setWorkFields] = useState<Map<string, WorkFieldOverage>>(new Map())
   const [planned, setPlanned] = useState<Map<string, string>>(new Map())
   const [batches, setBatches] = useState<Batch[]>([])
   const [isAdmin, setIsAdmin] = useState(false)
@@ -113,6 +114,7 @@ export default function SeedImport({ defaults, onClose, onDone }: {
         .select('planting_seed_id,planting_id,variety_id,batch_id,target_rate,overage_pct,addon').order('planting_seed_id').range(f, t))
       setPlantings(pl); setSeeds(ps.filter((s) => ids.has(s.planting_id)))
       setPlanned(await loadPlannedTech())
+      setWorkFields(await loadWorkFieldOverage())
     } catch (e) { setError((e as Error).message) }
     setLoading(false)
   }
@@ -173,8 +175,8 @@ export default function SeedImport({ defaults, onClose, onDone }: {
   }, [seeds])
   const rows: PreviewRow[] = useMemo(() => step !== 'preview' ? [] : buildPreview({
     lines, bzsIdx, varIdx, crops: cropById, varieties: varById, batches: new Map(batches.map((b) => [b.batch_id, b])),
-    seedsByPlanting, bzsChoice, groupChoice, scopeCropId, overwrite, plannedByPlanting: planned,
-  }), [step, lines, bzsIdx, varIdx, cropById, varById, batches, seedsByPlanting, bzsChoice, groupChoice, scopeCropId, overwrite, planned])
+    seedsByPlanting, bzsChoice, groupChoice, scopeCropId, overwrite, plannedByPlanting: planned, workFields,
+  }), [step, lines, bzsIdx, varIdx, cropById, varById, batches, seedsByPlanting, bzsChoice, groupChoice, scopeCropId, overwrite, planned, workFields])
   const groups = useMemo(() => hybridGroups(rows), [rows])
   const summary = useMemo(() => summarize(rows), [rows])
   const counts = useMemo(() => ({

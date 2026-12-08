@@ -7,7 +7,7 @@ import { herbLabel } from '../lib/seedtech'
 import { mixText } from '../lib/soil'
 import Users from './Users'
 
-type Col = { key: string; label: string; num?: boolean; bool?: boolean }
+type Col = { key: string; label: string; num?: boolean; bool?: boolean; /** знаци след десетичната запетая (bg-BG); без него – както е в базата */ dec?: number }
 type Opt = { value: string; label: string }
 type Fk = { table: string; id: string; select: string; order: string; label: (r: Record<string, unknown>) => string }
 type Field = {
@@ -20,6 +20,8 @@ type Field = {
   def?: string | boolean
   lockOnEdit?: boolean // не се променя при редакция (напр. ръчно зададен ключ)
   hint?: string
+  /** допустим обхват за числово поле (включително) */
+  range?: [number, number]
 }
 type Nom = {
   id: string
@@ -43,7 +45,7 @@ const NOMS: Nom[] = [
     cols: [
       { key: 'name_bg', label: 'Култура' }, { key: 'name_en', label: 'Англ.' }, { key: 'crop_group', label: 'Група' },
       { key: 'culture_code', label: 'Код' }, { key: 'short_name', label: 'Кратко' }, { key: 'seeding_method', label: 'Сеитба' },
-      { key: 'rate_basis', label: 'Норма по' }, { key: 'order_unit', label: 'Ед. поръчка' }, { key: 'seed_overage_pct', label: 'Преразход, %', num: true },
+      { key: 'rate_basis', label: 'Норма по' }, { key: 'order_unit', label: 'Ед. поръчка' }, { key: 'seed_overage_pct', label: 'Преразход, %', num: true, dec: 2 },
       { key: 'default_seeds_per_pack', label: 'Семена в торба', num: true } ],
     fields: [
       { key: 'name_bg', label: 'Култура', type: 'text', required: true }, { key: 'name_en', label: 'Англ. име', type: 'text' },
@@ -175,9 +177,14 @@ const NOMS: Nom[] = [
   { id: 'work_field', label: 'Обработваеми полета', table: 'work_field', pk: 'work_field_id', order: 'name', orgScoped: true,
     cols: [{ key: 'name', label: 'Име (латиница)' }, { key: 'name_bg', label: 'Име (кирилица)' },
       { key: 'soil_dom', label: 'Тип почва' }, { key: 'soil_tex', label: 'Механичен състав' }, { key: 'soil_dep', label: 'Дълбочина' },
-      { key: 'soil_is_mixed', label: 'Смесено', bool: true }, { key: 'soil_mix', label: 'Почви по картата (дял)' }],
-    select: 'work_field_id,organization_id,name,name_bg,soil_is_mixed,dom:soil_type!work_field_dom_soil_type_fk(name_bg),tex:soil_texture_class(name_bg),dep:soil_depth_class(name_bg),soils:work_field_soil(share_pct,st:soil_type(name_bg))',
-    fields: [{ key: 'name', label: 'Име (латиница)', type: 'text', required: true }, { key: 'name_bg', label: 'Име (кирилица)', type: 'text' }],
+      { key: 'soil_is_mixed', label: 'Смесено', bool: true }, { key: 'soil_mix', label: 'Почви по картата (дял)' },
+      { key: 'overlap_solid_pct', label: 'Преразход слети, %', num: true, dec: 2 }, { key: 'overlap_row_pct', label: 'Преразход редови, %', num: true, dec: 2 }],
+    select: 'work_field_id,organization_id,name,name_bg,overlap_solid_pct,overlap_row_pct,soil_is_mixed,dom:soil_type!work_field_dom_soil_type_fk(name_bg),tex:soil_texture_class(name_bg),dep:soil_depth_class(name_bg),soils:work_field_soil(share_pct,st:soil_type(name_bg))',
+    fields: [{ key: 'name', label: 'Име (латиница)', type: 'text', required: true }, { key: 'name_bg', label: 'Име (кирилица)', type: 'text' },
+      { key: 'overlap_solid_pct', label: 'Преразход слети, %', type: 'num', range: [0, 50],
+        hint: 'Преразход (презастъпване) за слетите култури – пшеница, ечемик, рапица; 0–50. Празно = default на културата. Ръчният % на реда в Планиране семена е с предимство.' },
+      { key: 'overlap_row_pct', label: 'Преразход редови, %', type: 'num', range: [0, 50],
+        hint: 'Преразход (презастъпване) за редовите култури – слънчоглед, царевица, сорго; 0–50. Празно = default на културата.' }],
     nameOf: (r) => String(r.name) },
   { id: 'fert_stage', label: 'Етапи на торене', table: 'fertilization_stage', pk: 'stage_id', order: 'sort_order',
     cols: [
@@ -318,6 +325,7 @@ function getVal(row: Record<string, unknown>, key: string): unknown {
 function textOf(v: unknown, c: Col): string {
   if (c.bool) return v ? 'Да' : 'Не'
   if (v == null) return ''
+  if (c.dec != null && v !== '' && !Number.isNaN(Number(v))) return new Intl.NumberFormat('bg-BG', { minimumFractionDigits: 0, maximumFractionDigits: c.dec, useGrouping: false }).format(Number(v))
   if (Array.isArray(v)) return v.join(', ')
   return String(v)
 }
@@ -433,7 +441,7 @@ export default function Nomenclatures({ isAdmin = false, isSuper = false, myUser
       const v = row ? row[fd.key] : undefined
       if (fd.type === 'bool') f[fd.key] = row ? Boolean(v) : Boolean(fd.def ?? false)
       else if (fd.type === 'array') f[fd.key] = Array.isArray(v) ? v.join(', ') : ''
-      else f[fd.key] = v == null ? (row ? '' : String(fd.def ?? '')) : String(v)
+      else f[fd.key] = v == null ? (row ? '' : String(fd.def ?? '')) : fd.type === 'num' ? String(v).replace('.', ',') : String(v)
     }
     setForm(f)
     setFormErr(null)
@@ -467,6 +475,7 @@ export default function Nomenclatures({ isAdmin = false, isSuper = false, myUser
       if (fd.type === 'num') {
         const n = Number(s.replace(',', '.'))
         if (Number.isNaN(n)) return setFormErr(`„${fd.label}“ трябва да е число.`)
+        if (fd.range && (n < fd.range[0] || n > fd.range[1])) return setFormErr(`„${fd.label}“ трябва да е между ${fd.range[0]} и ${fd.range[1]}.`)
         payload[fd.key] = n
       } else if (fd.type === 'array') {
         payload[fd.key] = s.split(',').map((x) => x.trim()).filter(Boolean)

@@ -77,7 +77,7 @@ export default function SeedRecap() {
         const p = plById.get(ps.planting_id); const crop = p ? cropById.get(p.crop_id) : undefined
         if (!p || !crop) continue
         withSeed.add(p.planting_id)
-        const line = seedLine(crop, ps, ps.batch_id ? batchById.get(ps.batch_id) : undefined, varById.get(ps.variety_id), d.prices.get(ps.variety_id))
+        const line = seedLine(crop, ps, ps.batch_id ? batchById.get(ps.batch_id) : undefined, varById.get(ps.variety_id), d.prices.get(ps.variety_id), p.work_field)
         const v = varById.get(ps.variety_id)
         out.push({ p, crop, line, variety: v?.name ?? '—', oil: v?.oil_type ?? null, herb: v?.herbicide_tech ?? null, breeder: v?.breeder_id != null ? brName.get(v.breeder_id) ?? null : null })
       }
