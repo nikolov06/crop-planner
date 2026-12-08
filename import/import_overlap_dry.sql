@@ -11,7 +11,7 @@ select not exists (select 1 from information_schema.columns where table_schema =
                     and column_name = 'overlap_solid_pct') as need_mig \gset
 \if :need_mig
 \echo '== Миграцията 20261208120000_work_field_overlap не е приложена – зарежда се временно (ROLLBACK накрая).'
-\ir ../supabase/pending/20261208120000_work_field_overlap.sql
+\ir ../supabase/migrations/20261208120000_work_field_overlap.sql
 \endif
 
 \ir import_overlap_load.sql

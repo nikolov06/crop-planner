@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xlsxlite as X
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MIGRATION = 'supabase/pending/20261208120000_work_field_overlap.sql'
+MIGRATION = 'supabase/migrations/20261208120000_work_field_overlap.sql'
 SHEET = 'Преразход'
 HEAD = ['Обработваемо поле (латиница)', 'База', 'Землище', 'Площ, дка', 'БЗС', 'Преразход слети, %', 'Преразход редови, %']
 

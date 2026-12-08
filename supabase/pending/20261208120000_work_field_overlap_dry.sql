@@ -1,4 +1,4 @@
--- СУХА ПРОБА (ROLLBACK) на pending/20261208120000_work_field_overlap.sql.
+-- СУХА ПРОБА (ROLLBACK) на migrations/20261208120000_work_field_overlap.sql.
 -- Пуска се от корена на проекта:
 --   psql "$(cat supabase/.temp/pooler-url)" -f supabase/pending/20261208120000_work_field_overlap_dry.sql
 -- Спира при първата грешка; при успех накрая пише „ПРОБАТА Е УСПЕШНА“ и връща всичко (ROLLBACK).
@@ -14,7 +14,7 @@ create temp table _cols_before as
    where table_schema = 'public' and table_name in ('v_seed_calc', 'v_seed_need');
 
 -- ---------- Миграцията ----------
-\ir 20261208120000_work_field_overlap.sql
+\ir ../migrations/20261208120000_work_field_overlap.sql
 
 -- ---------- 0а. Старите колони са същите (на същите места), новите са накрая ----------
 do $$
