@@ -14,6 +14,7 @@ import SeedRecap from './pages/SeedRecap'
 import Archive from './pages/Archive'
 import { Archive as ArchiveIcon, BookOpen, FlaskConical, MapIcon, Repeat2, ShieldCheck, Sprout } from 'lucide-react'
 import { Sidebar, type NavEntry } from './Sidebar'
+import { TouchTitles } from './lib/Tip'
 // Картите (Leaflet, shpjs) се зареждат отделно, само при отваряне.
 const MapPage = lazy(() => import('./pages/MapPage'))
 const Geometries = lazy(() => import('./pages/Geometries'))
@@ -134,6 +135,7 @@ export default function App() {
 
   return (
     <div className="shell">
+      <TouchTitles />
       <Sidebar nav={NAV} page={page} go={(k) => go(k as PageKey)} userId={session.user.id} email={session.user.email} onSignOut={() => void supabase.auth.signOut()} />
       <main className="content">
         {page === 'rotation' && <Rotation />}
