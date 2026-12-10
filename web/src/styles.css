@@ -550,3 +550,29 @@ table.grid td.wrap { white-space: normal; min-width: 220px; max-width: 380px; }
 .wt .wt-scroll table.grid tr.detail table.mini .num { text-align: right; }
 .wt .wt-scroll table.grid tr.detail table.mini tr:last-child > * { border-bottom: 0; }
 @media (max-width: 1299.98px) { .detail-sticky { padding: 10px 12px 12px 16px; } }
+
+/* ---------- Торове → Рекапитулация „По култури и етапи“ (pages/FertRecapPivot.tsx) ---------- */
+/* заковани: двата заглавни реда, колоните Култура + Площ и редът „Общо“ отдолу */
+.wt-scroll table.grid.pv { --chk-w: 190px; --pv-h1: 34px; min-width: 0; width: max-content; }
+.wt-scroll table.grid.pv th:first-child, .wt-scroll table.grid.pv td:first-child:not([colspan]) { padding-right: 12px; overflow: hidden; text-overflow: ellipsis; }
+.wt .wt-scroll table.grid.pv thead tr.pv-h1 th { height: var(--pv-h1); padding-top: 0; padding-bottom: 0; }
+.wt .wt-scroll table.grid.pv thead tr.pv-h2 th { top: var(--pv-h1); }
+.wt-scroll table.grid.pv tr.pv-h1 th:nth-child(-n+2) { border-bottom-color: transparent; }
+.wt-scroll table.grid.pv th.pv-stage { text-align: center; color: var(--ink); font-size: 12px; border-left: 1px solid var(--border); border-bottom: 1px solid var(--border-soft); }
+.wt-scroll table.grid.pv tr.pv-h2 th.num:not(:nth-child(2)) { white-space: normal; min-width: 84px; max-width: 150px; line-height: 16px; vertical-align: bottom; }
+.pv-prod { color: var(--ink); }
+.pv-unit { font-weight: 400; font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
+.wt-scroll table.grid.pv .pv-first, .wt-scroll table.grid.pv .pv-stage { border-left: 1px solid var(--border); }
+.wt-scroll table.grid.pv .pv-tot { background: var(--surface-subtle); }
+.wt-scroll table.grid.pv .pv-tot-first { border-left: 2px solid var(--border); }
+.wt .wt-scroll table.grid.pv tfoot td { position: sticky; bottom: 0; z-index: 3; background: var(--ok-bg); font-weight: 700; border-top: 2px solid var(--border); border-bottom: 0; }
+.wt .wt-scroll table.grid.pv tfoot td:nth-child(-n+2) { z-index: 5; }
+.wt-scroll table.grid.pv tbody tr:hover td { background: var(--surface-subtle); }
+.chip.pv-np { font-size: 11px; padding: 1px 6px; }
+/* филтрите „Фирма“ и „Стопанска база“ в лентата – същата иконка и „!“ като в заглавията на колоните */
+.pv-filt { display: inline-flex; align-items: center; min-height: 42px; padding: 0 8px 0 12px; border: 1px solid var(--border-input); border-radius: var(--radius-md); background: var(--surface-card); font-size: 13px; font-weight: 600; color: var(--ink-muted); }
+.pv-filt .th-funnel { all: unset; cursor: pointer; position: relative; display: inline-flex; align-items: center; padding: 4px; border-radius: 5px; color: var(--ink-muted); }
+.pv-filt .th-funnel.on { color: var(--ink); }
+.pv-mode button { padding: 0 12px; }
+@media (max-width: 1299.98px) { .pv-filt { min-height: 40px; } }
+@media (hover: none) and (pointer: coarse) { .pv-filt .th-funnel::after { content: ''; position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); } }

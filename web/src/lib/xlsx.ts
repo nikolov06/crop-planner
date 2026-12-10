@@ -34,13 +34,18 @@ function xmlEscape(s: string): string {
   return s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-function colName(i: number): string {
+export function colName(i: number): string {
   let s = ''
   for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s
   return s
 }
 
-function sheetXml(headers: string[], rows: Cell[][]): string {
+/** допълнения към листа: горни заглавни редове (над `headers`), обединени клетки („A1:A2“), заковани колони вляво */
+export type SheetOpts = { headRows?: Cell[][]; merges?: string[]; freezeCols?: number }
+
+function sheetXml(headers: string[], rows: Cell[][], opts: SheetOpts = {}): string {
+  const top = opts.headRows ?? []
+  const hc = top.length + 1
   const cell = (raw: Cell, r: number, c: number, head: boolean): string => {
     const ref = colName(c) + (r + 1)
     const sid = head ? STYLE_ID.head : isStyled(raw) ? STYLE_ID[raw.s] : 0
@@ -51,9 +56,9 @@ function sheetXml(headers: string[], rows: Cell[][]): string {
     if (typeof v === 'boolean') return `<c r="${ref}"${style} t="inlineStr"><is><t>${v ? 'Да' : 'Не'}</t></is></c>`
     return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${xmlEscape(String(v))}</t></is></c>`
   }
-  const all: Cell[][] = [headers, ...rows]
+  const all: Cell[][] = [...top, headers, ...rows]
   const body = all
-    .map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c, r === 0)).join('')}</row>`)
+    .map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c, r < hc)).join('')}</row>`)
     .join('')
   const widths = headers
     .map((h, c) => {
@@ -62,12 +67,18 @@ function sheetXml(headers: string[], rows: Cell[][]): string {
       return `<col min="${c + 1}" max="${c + 1}" width="${Math.min(60, Math.max(8, w + 2))}" customWidth="1"/>`
     })
     .join('')
+  const fc = opts.freezeCols ?? 0
+  const pane = fc > 0
+    ? `<pane xSplit="${fc}" ySplit="${hc}" topLeftCell="${colName(fc)}${hc + 1}" activePane="bottomRight" state="frozen"/>`
+    : `<pane ySplit="${hc}" topLeftCell="A${hc + 1}" activePane="bottomLeft" state="frozen"/>`
+  const merges = opts.merges?.length ? `<mergeCells count="${opts.merges.length}">${opts.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
+    `<sheetViews><sheetView workbookViewId="0">${pane}</sheetView></sheetViews>` +
     `<cols>${widths}</cols><sheetData>${body}</sheetData>` +
-    `<autoFilter ref="A1:${colName(Math.max(headers.length - 1, 0))}${all.length}"/>` +
+    `<autoFilter ref="A${hc}:${colName(Math.max(headers.length - 1, 0))}${all.length}"/>` +
+    merges +
     '</worksheet>'
   )
 }
@@ -112,7 +123,7 @@ function zipStore(files: Entry[]): Uint8Array {
   return out
 }
 
-export type Sheet = { name: string; headers: string[]; rows: Cell[][] }
+export type Sheet = { name: string; headers: string[]; rows: Cell[][] } & SheetOpts
 
 export function buildXlsx(sheetName: string, headers: string[], rows: Cell[][]): Uint8Array {
   return buildXlsxBook([{ name: sheetName, headers, rows }])
@@ -173,7 +184,7 @@ export function buildXlsxBook(sheets: Sheet[]): Uint8Array {
           '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
       ),
     },
-    ...sheets.map((sh, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: enc.encode(sheetXml(sh.headers, sh.rows)) })),
+    ...sheets.map((sh, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: enc.encode(sheetXml(sh.headers, sh.rows, sh)) })),
   ]
   return zipStore(files)
 }
