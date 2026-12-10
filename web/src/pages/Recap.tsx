@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { supabase } from '../lib/supabase'
 import { fmtArea, cropLabel } from '../lib/format'
 import { downloadXlsx } from '../lib/xlsx'
 import { useTable } from '../lib/tablehead'
 import { EMPTY, cmpText, isActive, type ColDef, type TableState } from '../lib/tablefilter'
 import { fmtEuro, priceText, unitLabel, type Unit } from '../lib/prices'
+import FertRecapPivot from './FertRecapPivot'
 
 // Рекапитулация на количества и стойност за ПРЗ или торове по сезон: по продукт, култура, стопанска база и етап.
 export type Module = 'prz' | 'fert'
@@ -36,7 +37,24 @@ type G = { label: string; plantings: Set<string>; area: number; qty: Map<string,
 const sortedList = (s: Set<string>) => [...s].sort(cmpText)
 const n2 = (v: number) => v.toLocaleString('bg-BG', { maximumFractionDigits: 2 })
 
+// Торове: два изгледа – „По култури и етапи“ (pivot, FertRecapPivot.tsx) и „Списък“ (досегашният). Изборът се помни в браузъра.
+type View = 'pivot' | 'list'
+const VIEW_KEY = 'cp.fertRecap.view'
+
 export default function Recap({ module }: { module: Module }) {
+  const [view, setViewState] = useState<View>(() => { try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'pivot' } catch { return 'pivot' } })
+  if (module === 'prz') return <RecapList module="prz" />
+  const setView = (v: View) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v) } catch { /* само за сесията */ } }
+  const tabs = (
+    <div className="subtabs" role="tablist" aria-label="Изглед на рекапитулацията">
+      <button role="tab" aria-selected={view === 'pivot'} className={`btn ${view === 'pivot' ? '' : 'outline'}`} onClick={() => setView('pivot')}>По култури и етапи</button>
+      <button role="tab" aria-selected={view === 'list'} className={`btn ${view === 'list' ? '' : 'outline'}`} onClick={() => setView('list')}>Списък</button>
+    </div>
+  )
+  return view === 'pivot' ? <FertRecapPivot tabs={tabs} /> : <RecapList module="fert" tabs={tabs} />
+}
+
+function RecapList({ module, tabs }: { module: Module; tabs?: ReactNode }) {
   const isPrz = module === 'prz'
   const [seasons, setSeasons] = useState<Season[]>([])
   const [seasonId, setSeasonId] = useState<number | null>(null)
@@ -187,6 +205,7 @@ export default function Recap({ module }: { module: Module }) {
         <h1>Рекапитулация · {isPrz ? 'ПРЗ' : 'торове'}</h1>
         <span className="muted">{loading ? 'Зареждане…' : `сезон ${seasonLabel} · ${view.length} реда`}</span>
       </div>
+      {tabs}
       {error && <div className="banner err" role="alert">{error}</div>}
 
       <div className="filters">
