@@ -147,7 +147,7 @@ export function calcRow(crop: Crop, ps: SeedInput, b: Batch | undefined, v?: Var
     const manual = ps.rate_kg_da_manual != null ? Number(ps.rate_kg_da_manual) : null
     out.manual = manual != null
     out.kgDa = manual ?? out.kgDaCalc
-    if (out.kgDa == null) return miss(!tkw && 'МХЗ', !germ && 'кълняемост')
+    if (out.kgDa == null) return miss(!tkw && 'Маса 1000 сем.', !germ && 'кълняемост')
     out.needT = (out.kgDa * area) / 1000
     out.t = out.needT * k
     out.kg = out.t * 1000

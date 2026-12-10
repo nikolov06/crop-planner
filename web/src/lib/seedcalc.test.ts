@@ -63,9 +63,9 @@ test('ръчна норма кг/дка презаписва изчислена�
 test('липсващи МХЗ/кълняемост → „липсват данни“', () => {
   const c = calcRow(BARLEY, { area_da: 10, target_rate: 500, overage_pct: null }, undefined)
   assert.equal(c.missing, true)
-  assert.deepEqual(c.missingWhat, ['МХЗ', 'кълняемост'])
+  assert.deepEqual(c.missingWhat, ['Маса 1000 сем.', 'кълняемост'])
   assert.equal(c.t, null)
-  assert.deepEqual(calcRow(BARLEY, { area_da: 10, target_rate: 500, overage_pct: null, germination_pct: 95 }, undefined).missingWhat, ['МХЗ'])
+  assert.deepEqual(calcRow(BARLEY, { area_da: 10, target_rate: 500, overage_pct: null, germination_pct: 95 }, undefined).missingWhat, ['Маса 1000 сем.'])
   assert.deepEqual(calcRow(SUN, { area_da: 10, target_rate: 6000, overage_pct: null }, undefined, undefined).missing, false)
   assert.deepEqual(calcRow({ ...SUN, default_seeds_per_pack: null }, { area_da: 10, target_rate: 6000, overage_pct: null }, undefined).missingWhat, ['семена в торба'])
 })

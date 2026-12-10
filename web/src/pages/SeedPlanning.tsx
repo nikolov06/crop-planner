@@ -24,10 +24,10 @@ const POT_RANK: Record<string, number> = { 'лоша': 1, 'средна': 2, 'д
 
 // заглавията в таблицата (по-кратки от имената в избора на колони) и подсказките им
 const NUM_COLS = new Set(['area', 'tkw', 'germ', 'gsm', 'seeds', 'rate', 'ovpct', 'need', 'withov', 'price', 'value', 'eurda'])
-const HEAD_LABEL: Record<string, string> = { base: 'База', oil: 'Масло', herb: 'Херб. техн.', germ: 'Кълн., %', gsm: 'Кълн./м²', seeds: 'Сем./м²', plan: 'План. техн.', ovpct: '% Презастъпване' }
+const HEAD_LABEL: Record<string, string> = { base: 'База', oil: 'Масло', herb: 'Херб. техн.', tkw: 'Маса 1000 сем., г', germ: 'Кълняемост, %', gsm: 'Кълняеми сем./м²', seeds: 'Сем./м²', plan: 'План. техн.', ovpct: '% Презастъпване' }
 const HEAD_TITLE: Record<string, string> = {
   plan: 'Планирана технология на БЗС (тип масло)', oil: 'Тип масло на назначения хибрид', herb: 'Хербицидна технология на назначения хибрид',
-  breeder: 'Селекционер на назначения хибрид (от сорта)', tkw: 'Маса на 1000 семена', gsm: 'Кълняеми семена/м² (норма за житни и рапица)',
+  breeder: 'Селекционер на назначения хибрид (от сорта)', tkw: 'Маса на 1000 семена (абсолютна маса), г', germ: 'Лабораторна кълняемост на партидата, %', gsm: 'Брой кълняеми семена на м² (норма на сеитба)',
   seeds: 'Брой семена/м² = CEILING(кълняеми ÷ кълняемост)', ovpct: 'Презастъпване: Р = ръчен за реда, П = от обработваемото поле (слети / редови), К = default на културата', need: 'Без презастъпване', withov: 'Нужда × (1 + презастъпване %) – от нея е заявката',
   price: 'Избраната оферта за сорта и сезона', value: 'С презастъпване × цена',
 }
@@ -92,7 +92,7 @@ export default function SeedPlanning() {
   const pickerItems = [
     { key: 'company', label: 'Фирма' }, { key: 'base', label: 'Стопанска база' }, { key: 'crop', label: 'Култура' }, { key: 'area', label: 'Площ, дка' }, { key: 'potential', label: 'Потенциал' },
     { key: 'plan', label: 'Планирана техн.' }, { key: 'variety', label: 'Сорт / хибрид' }, { key: 'oil', label: 'Масло (хибрид)' }, { key: 'herb', label: 'Херб. техн. (хибрид)' }, { key: 'breeder', label: 'Селекционер' }, { key: 'repro', label: 'Размножение' }, { key: 'origin', label: 'Произход' },
-    { key: 'tkw', label: 'МХЗ, г' }, { key: 'germ', label: 'Кълняемост, %' }, { key: 'gsm', label: 'Кълняеми/м²' }, { key: 'seeds', label: 'Семена/м²' },
+    { key: 'tkw', label: 'Маса 1000 сем., г' }, { key: 'germ', label: 'Кълняемост, %' }, { key: 'gsm', label: 'Кълняеми сем./м²' }, { key: 'seeds', label: 'Семена/м²' },
     { key: 'rate', label: 'Норма' }, { key: 'ovpct', label: '% Презастъпване' }, { key: 'need', label: 'Нужда' }, { key: 'withov', label: 'С презастъпване' },
     { key: 'price', label: 'Цена' }, { key: 'value', label: 'Стойност EUR' }, { key: 'eurda', label: 'EUR/дка' },
   ]
@@ -209,7 +209,7 @@ export default function SeedPlanning() {
   // партида = произход · МХЗ · кълняемост (размножението е отделно поле; показва се в етикета само когато не е избрано)
   const batchLabel = (b: Batch, withRepro = false) =>
     [withRepro && b.reproduction_id != null ? reproById.get(b.reproduction_id) : null, originByBatch.get(b.batch_id),
-      b.tkw_g ? `МХЗ ${fmtMaybe(b.tkw_g)} г` : null, b.germination_pct ? `кълняемост ${fmtMaybe(b.germination_pct)}%` : null].filter(Boolean).join(' · ') || 'без данни'
+      b.tkw_g ? `Маса 1000 сем. ${fmtMaybe(b.tkw_g)} г` : null, b.germination_pct ? `кълняемост ${fmtMaybe(b.germination_pct)}%` : null].filter(Boolean).join(' · ') || 'без данни'
 
   // колоните: стойност за филтъра (както се вижда в таблицата) и за сортирането
   const repro0 = (r: PSeed) => { const b = r.batch_id ? batchById.get(r.batch_id) : undefined; return b?.reproduction_id != null ? reproById.get(b.reproduction_id) : null }
@@ -235,9 +235,9 @@ export default function SeedPlanning() {
       t('breeder', 'Селекционер', (p) => breedersOf(p)),
       t('repro', 'Размножение', (p) => (seedsByPlanting.get(p.planting_id) ?? []).map(repro0)),
       t('origin', 'Произход', (p) => (seedsByPlanting.get(p.planting_id) ?? []).map((r) => r.seed_origin)),
-      n('tkw', 'МХЗ, г', (p) => calc(p).c?.tkw),
+      n('tkw', 'Маса 1000 сем., г', (p) => calc(p).c?.tkw),
       n('germ', 'Кълняемост, %', (p) => calc(p).c?.germ),
-      n('gsm', 'Кълняеми/м²', (p) => { const x = calc(p); return x.l0 && x.crop?.seeding_method === 'solid' ? Number(x.l0.ps.target_rate) : null }),
+      n('gsm', 'Кълняеми сем./м²', (p) => { const x = calc(p); return x.l0 && x.crop?.seeding_method === 'solid' ? Number(x.l0.ps.target_rate) : null }),
       n('seeds', 'Семена/м²', (p) => { const x = calc(p); return x.single && x.c?.totalSeedsM2 != null ? x.c.totalSeedsM2 : null }),
       n('rate', 'Норма', (p) => { const x = calc(p); return !x.l0 || !x.single ? null : x.crop?.order_unit === 'kg' ? x.c?.kgDa : x.crop?.seeding_method === 'solid' ? x.c?.kgDaInfo : Number(x.l0.ps.target_rate) }),
       n('ovpct', '% Презастъпване', (p) => { const ls = calc(p).ls; return ls?.length && ls.every((l) => l.calc.overagePct === ls[0].calc.overagePct) ? ls[0].calc.overagePct : null }),
@@ -319,7 +319,7 @@ export default function SeedPlanning() {
   async function applyQuality() {
     const patch: Record<string, number> = {}
     const t = parseNum(qTkw), g = parseNum(qGerm), r = parseNum(qRate)
-    if (t != null) { if (!(t > 0)) return setError('МХЗ трябва да е число над 0.'); patch.tkw_g = t }
+    if (t != null) { if (!(t > 0)) return setError('Маса 1000 сем. трябва да е число над 0.'); patch.tkw_g = t }
     if (g != null) { if (!(g > 0 && g <= 100)) return setError('Кълняемостта трябва да е между 0 и 100 %.'); patch.germination_pct = g }
     if (r != null) { if (!(r > 0)) return setError('Нормата трябва да е число над 0.'); patch.target_rate = r }
     const o = parseNum(qOv)
@@ -337,7 +337,7 @@ export default function SeedPlanning() {
     const patch = what === 'quality' ? { tkw_g: null, germination_pct: null } : what === 'manual' ? { rate_kg_da_manual: null } : { overage_pct: null }
     const u = await supabase.from('planting_seed').update(patch).in('planting_seed_id', selSeedIds).select('planting_seed_id')
     if (u.error) setError(u.error.message)
-    else { setMsg(what === 'quality' ? `МХЗ и кълняемостта се взимат от партидата/сорта за ${u.data?.length ?? 0} реда.` : what === 'manual' ? `Върнати изчислените норми за ${u.data?.length ?? 0} реда.` : `Ръчното презастъпване е изчистено за ${u.data?.length ?? 0} реда – отново от обработваемото поле / културата.`); await load() }
+    else { setMsg(what === 'quality' ? `Масата на 1000 семена и кълняемостта се взимат от партидата/сорта за ${u.data?.length ?? 0} реда.` : what === 'manual' ? `Върнати изчислените норми за ${u.data?.length ?? 0} реда.` : `Ръчното презастъпване е изчистено за ${u.data?.length ?? 0} реда – отново от обработваемото поле / културата.`); await load() }
     setBusy(false)
   }
 
@@ -467,7 +467,7 @@ export default function SeedPlanning() {
 
   function exportXlsx() {
     const headers = ['БЗС', 'Фирма', 'Стопанска база', 'Култура', 'Потенциал', 'Площ, дка', 'Планирана технология', 'Сорт / хибрид', 'Тип масло (хибрид)', 'Херб. техн. (хибрид)', 'Селекционер', 'Добавка', 'Размножение', 'Произход',
-      'МХЗ, г', 'Кълняемост, %', 'Кълняеми/м²', 'Семена/м²', 'Норма', 'Ед. норма', 'Ръчна норма', '% Презастъпване', 'Презастъпване от', 'Нужда', 'С презастъпване', 'Ед. количество',
+      'Маса 1000 сем., г', 'Кълняемост, %', 'Кълняеми сем./м²', 'Семена/м²', 'Норма', 'Ед. норма', 'Ръчна норма', '% Презастъпване', 'Презастъпване от', 'Нужда', 'С презастъпване', 'Ед. количество',
       'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'EUR/дка', 'Забележка']
     const rowsFor = (p: Planting): Cell[][] => {
       const out: Cell[][] = []
@@ -534,7 +534,7 @@ export default function SeedPlanning() {
                 return bv != null ? `партида: ${fmtMaybe(bv)}` : vv != null ? `сорт: ${fmtMaybe(vv)}` : 'няма стойност по подразбиране'
               }
               const qualityCell = (field: 'tkw_g' | 'germination_pct', val: number | null | undefined, src: Source) => (
-                <EditCell value={r0?.[field] ?? null} label={field === 'tkw_g' ? 'МХЗ' : 'Кълняемост'} disabled={!single}
+                <EditCell value={r0?.[field] ?? null} label={field === 'tkw_g' ? 'Маса 1000 сем., г' : 'Кълняемост, %'} disabled={!single}
                   title={src ? `${SRC_TEXT[src]}${src === 'bzs' ? ` (по подразбиране – ${dflt(field)}); празно връща подразбиращата се` : ''}` : dflt(field)}
                   display={val == null ? '' : <span className={src === 'bzs' ? 'own-val' : undefined}>{fmtMaybe(val)}</span>}
                   onSave={(v) => patchSeed(r0, { [field]: v } as Partial<PSeed>)} />
@@ -563,12 +563,12 @@ export default function SeedPlanning() {
                   {vis('tkw') && (<td className="num" onClick={(e) => e.stopPropagation()}>{r0 ? qualityCell('tkw_g', c?.tkw, c?.tkwSource ?? null) : ''}</td>)}
                   {vis('germ') && (<td className="num" onClick={(e) => e.stopPropagation()}>{r0 ? qualityCell('germination_pct', c?.germ, c?.germSource ?? null) : ''}</td>)}
                   {vis('gsm') && (<td className="num" onClick={(e) => e.stopPropagation()}>{r0 && solid
-                    ? <EditCell value={Number(r0.target_rate)} label="Кълняеми семена/м²" disabled={!single} display={fmtN(Number(r0.target_rate), 0)} onSave={async (v) => { if (v != null) await patchSeed(r0, { target_rate: v }) }} />
+                    ? <EditCell value={Number(r0.target_rate)} label="Кълняеми сем./м²" disabled={!single} display={fmtN(Number(r0.target_rate), 0)} onSave={async (v) => { if (v != null) await patchSeed(r0, { target_rate: v }) }} />
                     : ''}</td>)}
                   {vis('seeds') && (<td className="num">{single && c?.totalSeedsM2 != null ? fmtN(c.totalSeedsM2, 0) : ''}</td>)}
                   {vis('rate') && (<td className="num" onClick={(e) => e.stopPropagation()}>{!r0 || !crop ? '' : !single ? <span className="muted">няколко</span>
                     : kg ? (
-                      c?.kgDa == null ? <span className="chip err" title={`Липсва: ${c?.missingWhat.join(', ') || 'МХЗ, кълняемост'} – въведи ги (или ръчна норма)`}>липсват данни</span> : (
+                      c?.kgDa == null ? <span className="chip err" title={`Липсва: ${c?.missingWhat.join(', ') || 'Маса 1000 сем., кълняемост'} – въведи ги (или ръчна норма)`}>липсват данни</span> : (
                         <>
                           <EditCell value={c.manual ? c.kgDa : null} label="Ръчна норма кг/дка"
                             title={c.manual ? `Ръчна норма; изчислената е ${fmtMaybe(c.kgDaCalc)} кг/дка` : 'Изчислена; въведи стойност за ръчна норма (1 знак)'}
@@ -578,7 +578,7 @@ export default function SeedPlanning() {
                           {c.manual && <button className="reset-btn" title={`Върни изчислената (${c.kgDaCalc == null ? 'няма данни' : fmtMaybe(c.kgDaCalc)})`} aria-label="Върни изчислената норма" onClick={() => void patchSeed(r0, { rate_kg_da_manual: null })}>↺</button>}
                         </>
                       ))
-                    : solid ? (c?.kgDaInfo != null ? <span title="Само за информация – количеството се смята в торби през семената">{fmtN(c.kgDaInfo, 2)}<span className="muted"> кг/дка (инф.)</span></span> : (c?.missing ? <span className="chip err" title={`Липсва: ${c.missingWhat.join(', ')} – за торбите е нужна кълняемостта`}>липсват данни</span> : <span className="muted" title="кг/дка е само информативен – иска МХЗ">—</span>))
+                    : solid ? (c?.kgDaInfo != null ? <span title="Само за информация – количеството се смята в торби през семената">{fmtN(c.kgDaInfo, 2)}<span className="muted"> кг/дка (инф.)</span></span> : (c?.missing ? <span className="chip err" title={`Липсва: ${c.missingWhat.join(', ')} – за торбите е нужна кълняемостта`}>липсват данни</span> : <span className="muted" title="кг/дка е само информативен – иска маса на 1000 семена">—</span>))
                     : <><EditCell value={Number(r0.target_rate)} label="Норма семена/дка" display={fmtN(Number(r0.target_rate), 0)} onSave={async (v) => { if (v != null) await patchSeed(r0, { target_rate: v }) }} /><span className="muted"> сем./дка</span></>}
                   </td>)}
                   {vis('ovpct') && (<td className="num" onClick={(e) => e.stopPropagation()}>{!r0 || !c ? '' : !single ? (ls && ls.every((l) => l.calc.overagePct === c.overagePct) ? <>{fmtMaybe(c.overagePct)} <OvMark o={c.overage} /></> : <span className="muted">няколко</span>) : (
@@ -607,7 +607,7 @@ export default function SeedPlanning() {
           <td colSpan={shownCols} style={{ paddingLeft: 8 + g.level * 18 }}>
             {open ? '▾' : '▸'} {g.label}
             <span className="muted" style={{ fontWeight: 400, marginLeft: 10 }}>{totText(g.tot)}</span>
-            {g.tot.missing > 0 && <span className="chip err" style={{ marginLeft: 6 }} title="Тези БЗС нямат кълняемост, МХЗ или семена в торба и не влизат в сумите">{g.tot.missing} БЗС: липсват данни</span>}
+            {g.tot.missing > 0 && <span className="chip err" style={{ marginLeft: 6 }} title="Тези БЗС нямат кълняемост, маса на 1000 семена или семена в торба и не влизат в сумите">{g.tot.missing} БЗС: липсват данни</span>}
             {g.tot.noPrice > 0 && <span className="chip warn" style={{ marginLeft: 6 }} title="БЗС без избрана оферта – стойността е непълна">{g.tot.noPrice} без цена</span>}
           </td>
         </tr>
@@ -622,7 +622,7 @@ export default function SeedPlanning() {
         <h1>Планиране семена</h1>
         <span className="muted">
           {loading ? 'Зареждане…' : `${view.length} от ${plantings.length} БЗС · ${fmtArea(totals.area)} дка · с презастъпване ${fmtN(totals.t, 2)} т и ${fmtN(totals.packs, 1)} торби · ${fmtN(totals.value, 2)} EUR${totals.noPrice ? ` (+ ${totals.noPrice} БЗС без цена)` : ''}`}
-          {!loading && totals.missing > 0 && <span className="chip err" style={{ marginLeft: 8 }} title="Тези БЗС нямат кълняемост, МХЗ или семена в торба и не влизат в сумите">{totals.missing} БЗС: липсват данни</span>}
+          {!loading && totals.missing > 0 && <span className="chip err" style={{ marginLeft: 8 }} title="Тези БЗС нямат кълняемост, маса на 1000 семена или семена в торба и не влизат в сумите">{totals.missing} БЗС: липсват данни</span>}
         </span>
       </div>
 
@@ -697,7 +697,7 @@ export default function SeedPlanning() {
                     {reproOptions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
                 </label>
-                <label className="field grow">Партида (произход · МХЗ · кълняемост)
+                <label className="field grow">Партида (произход · маса 1000 сем. · кълняемост)
                   <select className="input" value={batchId} onChange={(e) => setBatchId(e.target.value)} disabled={!varietyId}>
                     <option value="">Без партида</option>
                     {shownBatches.map((b) => <option key={b.batch_id} value={b.batch_id}>{batchLabel(b, !reproF)}</option>)}
@@ -726,17 +726,17 @@ export default function SeedPlanning() {
                   {preview.c.packs != null ? `${isSolid ? ' · ' : ''}нужда ${fmtN(preview.c.needPacks, 1)} торби, с презастъпване ${fmtN(preview.c.packs, 1)}` : ''}
                 </div>
               )}
-              {preview?.c.missing && <div className="muted">Липсва: {preview.c.missingWhat.join(', ') || 'кълняемост, МХЗ или семена в торба'} – въведи ги по-долу или в сорта/партидата.</div>}
+              {preview?.c.missing && <div className="muted">Липсва: {preview.c.missingWhat.join(', ') || 'кълняемост, маса 1000 сем. или семена в торба'} – въведи ги по-долу или в сорта/партидата.</div>}
 
               <div className="filters" style={{ borderTop: '1px solid var(--border, #e3e3e3)', paddingTop: 10 }}>
                 <span className="muted" style={{ alignSelf: 'center' }}>Качество и презастъпване за избраните ({selSeedIds.length} реда със сорт); празно = без промяна:</span>
-                <label className="field">МХЗ, г<input className="input num" inputMode="decimal" value={qTkw} onChange={(e) => setQTkw(e.target.value)} /></label>
+                <label className="field">Маса 1000 сем., г<input className="input num" inputMode="decimal" value={qTkw} onChange={(e) => setQTkw(e.target.value)} /></label>
                 <label className="field">Кълняемост, %<input className="input num" inputMode="decimal" value={qGerm} onChange={(e) => setQGerm(e.target.value)} /></label>
-                <label className="field">{isSolid ? 'Кълняеми/м²' : 'Норма, сем./дка'}<input className="input num" inputMode="decimal" value={qRate} onChange={(e) => setQRate(e.target.value)} /></label>
+                <label className="field">{isSolid ? 'Кълняеми сем./м²' : 'Норма, сем./дка'}<input className="input num" inputMode="decimal" value={qRate} onChange={(e) => setQRate(e.target.value)} /></label>
                 <label className="field" title="Ръчно презастъпване за избраните редове, 0–50 %. Без него – от обработваемото поле (слети / редови), иначе от културата.">% Презастъпване<input className="input num" inputMode="decimal" value={qOv} onChange={(e) => setQOv(e.target.value)} /></label>
                 <button className="btn" disabled={busy || selSeedIds.length === 0 || (!qTkw.trim() && !qGerm.trim() && !qRate.trim() && !qOv.trim())} onClick={() => void applyQuality()}>Задай</button>
                 <button className="btn outline" disabled={busy || selSeedIds.length === 0} onClick={() => void resetSelected('overage')} title="Изчисти ръчното презастъпване – отново от обработваемото поле (слети / редови), иначе от културата">Изчисти презастъпването</button>
-                <button className="btn outline" disabled={busy || selSeedIds.length === 0} onClick={() => void resetSelected('quality')} title="МХЗ и кълняемост отново от партидата, иначе от сорта">МХЗ/кълняемост по подразбиране</button>
+                <button className="btn outline" disabled={busy || selSeedIds.length === 0} onClick={() => void resetSelected('quality')} title="Маса на 1000 семена и кълняемост отново от партидата, иначе от сорта">Маса 1000 сем./кълняемост по подразбиране</button>
                 {selCrop?.order_unit === 'kg' && <button className="btn outline" disabled={busy || selSeedIds.length === 0} onClick={() => void resetSelected('manual')}>Върни изчислените норми</button>}
               </div>
             </>
@@ -763,7 +763,7 @@ export default function SeedPlanning() {
         </table>
       </div>
       <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
-        МХЗ, кълняемост и нормата се променят с клик в клетката. <span className="own-val">Синьо с пунктир</span> = въведено за това БЗС (празно връща стойността от партидата/сорта).
+        Масата на 1000 семена, кълняемостта и нормата се променят с клик в клетката. <span className="own-val">Синьо с пунктир</span> = въведено за това БЗС (празно връща стойността от партидата/сорта).
         {' '}<span className="manual manual-bg">Синя норма</span> = ръчна; ↺ връща изчислената. Торби с 1 знак, тонове с 2 знака; заявката е от „С презастъпване“.
         {' '}Презастъпване: <span className="ov-mark ov-manual">Р</span> ръчен (↺ го изчиства), <span className="ov-mark ov-work_field">П</span> от обработваемото поле (слети / редови), <span className="ov-mark ov-crop">К</span> default на културата.
       </div>

@@ -46,7 +46,7 @@ export function planValues(module: PlanModule, row: Record<string, unknown> | un
 /** Полета от реда за детайла: първо четимите, после техническите. */
 export const FIELD_LABEL: Record<string, string> = {
   area_da: 'Площ, дка', treated_area_da: 'Третирана площ, дка', target_rate: 'Норма', rate_per_da: 'Норма', dose_per_da: 'Доза',
-  unit: 'Единица', dose_unit: 'Единица', overage_pct: '% Презастъпване', tkw_g: 'МХЗ, г', germination_pct: 'Кълняемост, %',
+  unit: 'Единица', dose_unit: 'Единица', overage_pct: '% Презастъпване', tkw_g: 'Маса 1000 сем., г', germination_pct: 'Кълняемост, %',
   rate_kg_da_manual: 'Ръчна норма, кг/дка', addon: 'Добавка', seed_origin: 'Произход', source: 'Източник',
   period_from: 'Период от', period_to: 'Период до', note: 'Бележка', created_at: 'Създаден', updated_at: 'Последна промяна',
 }
