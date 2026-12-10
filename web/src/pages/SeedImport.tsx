@@ -5,7 +5,7 @@ import { fmtArea, fmtInt, cropLabel } from '../lib/format'
 import { readTableSheets, type Table } from '../lib/tableread'
 import { downloadXlsx } from '../lib/xlsx'
 import { type Batch, type Crop, type Variety, type WorkFieldOverage } from '../lib/seedcalc'
-import { loadPlannedTech, loadWorkFieldOverage } from '../lib/seeddata'
+import { loadOverageMode, loadPlannedTech, loadWorkFieldOverage } from '../lib/seeddata'
 import {
   COL_LABEL, buildBzsIndex, buildPreview, buildVarietyIndex, chatGptInstruction, detectColumns, extractLines, findHeaderRow,
   hybridGroups, parsePasted, summarize, toCropRate, parseNum, varietyKey,
@@ -114,7 +114,9 @@ export default function SeedImport({ defaults, onClose, onDone }: {
         .select('planting_seed_id,planting_id,variety_id,batch_id,target_rate,overage_pct,addon').order('planting_seed_id').range(f, t))
       setPlantings(pl); setSeeds(ps.filter((s) => ids.has(s.planting_id)))
       setPlanned(await loadPlannedTech())
-      setWorkFields(await loadWorkFieldOverage())
+      // в режим „По култура“ процентите на полетата не участват → празна карта (количествата – по културата)
+      const [wfs, om] = await Promise.all([loadWorkFieldOverage(), loadOverageMode(id)])
+      setWorkFields(om.modeFor(pl[0]?.organization_id) === 'work_field' ? wfs : new Map())
     } catch (e) { setError((e as Error).message) }
     setLoading(false)
   }

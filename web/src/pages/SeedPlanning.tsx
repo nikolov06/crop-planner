@@ -7,9 +7,9 @@ import { fmtArea, fmtInt, cropColor, cropLabel } from '../lib/format'
 import { ColumnPicker, useHiddenCols } from '../lib/columns'
 import { useTable } from '../lib/tablehead'
 import type { ColDef } from '../lib/tablefilter'
-import { calcRow, overageMark, round1, round2, type Calc, type Crop, type Variety, type Batch, type Overage, type SeedPrice, type Source } from '../lib/seedcalc'
-import { loadSeedData, loadSeasons, seedLine, type Planting, type PSeed, type Repro, type SeedLine } from '../lib/seeddata'
-import { bold, downloadXlsx, red, type Cell } from '../lib/xlsx'
+import { OVERAGE_MODE_LABEL, calcRow, overageMark, round1, round2, type Calc, type Crop, type Variety, type Batch, type Overage, type OverageMode, type SeedPrice, type Source } from '../lib/seedcalc'
+import { canEditOrg, loadSeedData, loadSeasons, saveOverageMode, seedLine, type Planting, type PSeed, type Repro, type SeedLine } from '../lib/seeddata'
+import { bold, downloadXlsxBook, red, type Cell } from '../lib/xlsx'
 import { useConfirm } from '../lib/confirm'
 import { Tip } from '../lib/Tip'
 import SeedImport from './SeedImport'
@@ -26,13 +26,19 @@ const str = (x: unknown) => (typeof x === 'string' ? x : '')
 const POT_RANK: Record<string, number> = { 'лоша': 1, 'средна': 2, 'добра': 3, 'много добра': 4 }
 
 // заглавията в таблицата (по-кратки от имената в избора на колони) и подсказките им
-const NUM_COLS = new Set(['area', 'tkw', 'germ', 'gsm', 'seeds', 'rate', 'ovpct', 'need', 'withov', 'price', 'value', 'eurda'])
-const HEAD_LABEL: Record<string, string> = { base: 'База', oil: 'Масло', herb: 'Херб. техн.', tkw: 'Маса 1000 сем., г', germ: 'Кълняемост, %', gsm: 'Кълняеми сем./м²', seeds: 'Сем./м²', plan: 'План. техн.', ovpct: '% Презастъпване' }
+const NUM_COLS = new Set(['area', 'tkw', 'germ', 'gsm', 'seeds', 'rate', 'ovpct', 'need', 'withov', 'ovdiff', 'price', 'value', 'eurda'])
+const HEAD_LABEL: Record<string, string> = { base: 'База', oil: 'Масло', herb: 'Херб. техн.', tkw: 'Маса 1000 сем., г', germ: 'Кълняемост, %', gsm: 'Кълняеми сем./м²', seeds: 'Сем./м²', plan: 'План. техн.', ovpct: '% Презастъпване', ovdiff: 'Разлика поле − култура' }
 const HEAD_TITLE: Record<string, string> = {
   plan: 'Планирана технология на БЗС (тип масло)', oil: 'Тип масло на назначения хибрид', herb: 'Хербицидна технология на назначения хибрид',
   breeder: 'Селекционер на назначения хибрид (от сорта)', tkw: 'Маса на 1000 семена (абсолютна маса), г', germ: 'Лабораторна кълняемост на партидата, %', gsm: 'Брой кълняеми семена на м² (норма на сеитба)',
-  seeds: 'Брой семена/м² = CEILING(кълняеми ÷ кълняемост)', ovpct: 'Презастъпване: Р = ръчен за реда, П = от обработваемото поле (слети / редови), К = default на културата', need: 'Без презастъпване', withov: 'Нужда × (1 + презастъпване %) – от нея е заявката',
+  seeds: 'Брой семена/м² = CEILING(кълняеми ÷ кълняемост)', ovpct: 'Презастъпване: Р = ръчен за реда, П = от обработваемото поле (слети / редови, само в режим „По поле“), К = default на културата', need: 'Без презастъпване', withov: 'Нужда × (1 + презастъпване %) – от нея е заявката',
   price: 'Избраната оферта за сорта и сезона', value: 'С презастъпване × цена',
+  ovdiff: 'Колко повече (+) или по-малко (−) е „С презастъпване“ в режим „По поле“ спрямо „По култура“ (т / торби). Ръчният % на реда е еднакъв и в двата режима → 0.',
+}
+// режимът на преразхода за сезона – обяснение за потвърждението и подсказката
+const MODE_TEXT: Record<OverageMode, string> = {
+  work_field: 'ръчен % на реда → % на обработваемото поле (слети / редови) → default на културата',
+  crop: 'ръчен % на реда → default на културата (процентите на полетата не участват)',
 }
 
 type LastImport = { import_id: string; created_at: string; rows_applied: number; file_name: string | null }
@@ -90,13 +96,13 @@ function EditCell({ value, display, onSave, disabled, title, label, allowZero }:
 }
 
 export default function SeedPlanning() {
-  const colPrefs = useHiddenCols('seeds')
+  const colPrefs = useHiddenCols('seeds', ['ovdiff'])
   const vis = colPrefs.vis
   const pickerItems = [
     { key: 'company', label: 'Фирма' }, { key: 'base', label: 'Стопанска база' }, { key: 'crop', label: 'Култура' }, { key: 'area', label: 'Площ, дка' }, { key: 'potential', label: 'Потенциал' },
     { key: 'plan', label: 'Планирана техн.' }, { key: 'variety', label: 'Сорт / хибрид' }, { key: 'oil', label: 'Масло (хибрид)' }, { key: 'herb', label: 'Херб. техн. (хибрид)' }, { key: 'breeder', label: 'Селекционер' }, { key: 'repro', label: 'Размножение' }, { key: 'origin', label: 'Произход' },
     { key: 'tkw', label: 'Маса 1000 сем., г' }, { key: 'germ', label: 'Кълняемост, %' }, { key: 'gsm', label: 'Кълняеми сем./м²' }, { key: 'seeds', label: 'Семена/м²' },
-    { key: 'rate', label: 'Норма' }, { key: 'ovpct', label: '% Презастъпване' }, { key: 'need', label: 'Нужда' }, { key: 'withov', label: 'С презастъпване' },
+    { key: 'rate', label: 'Норма' }, { key: 'ovpct', label: '% Презастъпване' }, { key: 'need', label: 'Нужда' }, { key: 'withov', label: 'С презастъпване' }, { key: 'ovdiff', label: 'Разлика (поле − култура)' },
     { key: 'price', label: 'Цена' }, { key: 'value', label: 'Стойност EUR' }, { key: 'eurda', label: 'EUR/дка' },
   ]
   const shownCols = pickerItems.filter((i) => vis(i.key)).length + 2
@@ -111,6 +117,9 @@ export default function SeedPlanning() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  // режим на преразхода за сезона (организацията на БЗС); ok = false – миграцията още не е приложена
+  const [ovMode, setOvMode] = useState<{ mode: OverageMode; ok: boolean; orgId: string | null; seasonId: number | null; season: string; canEdit: boolean }>(
+    { mode: 'crop', ok: false, orgId: null, seasonId: null, season: '', canEdit: false })
   const [busy, setBusy] = useState(false)
 
   const [saved] = useState(loadView)
@@ -152,6 +161,9 @@ export default function SeedPlanning() {
       setLastImport(!li.error ? ((li.data ?? [])[0] as LastImport | undefined) ?? null : null)
       setCrops(d.crops); setVarieties(d.varieties); setBatches(d.batches); setRepros(d.repros); setPseeds(d.pseeds)
       setPlantings(d.plantings); setPrices(d.prices); setPricesOk(d.pricesOk); setBreeders(d.breeders)
+      const orgId = d.plantings[0]?.organization_id ?? null
+      setOvMode({ mode: d.overage.modeFor(orgId), ok: d.overage.ok, orgId, seasonId: sid, season: seasons.find((s) => s.season_id === sid)?.label ?? '',
+        canEdit: orgId != null && d.overage.ok && await canEditOrg(orgId) })
     } catch (e) {
       setError((e as Error).message)
     }
@@ -189,11 +201,16 @@ export default function SeedPlanning() {
       const crop = cropById.get(p.crop_id)
       const rows = seedsByPlanting.get(p.planting_id) ?? []
       if (!crop || rows.length === 0) continue
-      m.set(p.planting_id, rows.map((r) => seedLine(crop, r, r.batch_id ? batchById.get(r.batch_id) : undefined, varById.get(r.variety_id), prices.get(r.variety_id), p.work_field)))
+      m.set(p.planting_id, rows.map((r) => seedLine(crop, r, r.batch_id ? batchById.get(r.batch_id) : undefined, varById.get(r.variety_id), prices.get(r.variety_id), p.work_field, p.overage_mode)))
     }
     return m
   }, [plantings, cropById, seedsByPlanting, batchById, varById, prices])
 
+  // разлика „поле − култура“ за БЗС (сбор на редовете му); null – липсват данни
+  const diffOf = (ls: SeedLine[] | undefined): number | null => {
+    if (!ls?.length || ls.some((l) => l.diff == null)) return null
+    return Math.round(ls.reduce((a, l) => a + (l.diff as number), 0) * 100) / 100
+  }
   type Sum = { need: number | null; withOverage: number | null; value: number | null; noPrice: boolean; mismatch: boolean; missing: boolean }
   const sumFor = (ls: SeedLine[] | undefined): Sum | null => {
     if (!ls || ls.length === 0) return null
@@ -246,6 +263,7 @@ export default function SeedPlanning() {
       n('ovpct', '% Презастъпване', (p) => { const ls = calc(p).ls; return ls?.length && ls.every((l) => l.calc.overagePct === ls[0].calc.overagePct) ? ls[0].calc.overagePct : null }),
       n('need', 'Нужда', (p) => calc(p).s?.need),
       n('withov', 'С презастъпване', (p) => calc(p).s?.withOverage),
+      n('ovdiff', 'Разлика (поле − култура)', (p) => diffOf(calc(p).ls)),
       n('price', 'Цена', (p) => calc(p).l0?.price?.price),
       n('value', 'Стойност EUR', (p) => calc(p).s?.value),
       n('eurda', 'EUR/дка', (p) => { const v = calc(p).s?.value; return v != null && (p.planted_area_da ?? 0) > 0 ? v / (p.planted_area_da as number) : null }),
@@ -457,7 +475,7 @@ export default function SeedPlanning() {
     const c0 = calcRow(selCrop, { area_da: area, target_rate: Number(rate), overage_pct: null }, b, vv)
     // „с презастъпване“ – по БЗС, защото презастъпването зависи от обработваемото поле
     const per = selected.filter((p) => (p.planted_area_da ?? 0) > 0)
-      .map((p) => calcRow(selCrop, { area_da: p.planted_area_da as number, target_rate: Number(rate), overage_pct: null }, b, vv, p.work_field))
+      .map((p) => calcRow(selCrop, { area_da: p.planted_area_da as number, target_rate: Number(rate), overage_pct: null }, b, vv, p.work_field, p.overage_mode))
     const sum = (k: 't' | 'packs') => (per.length === 0 || per.some((x) => x[k] == null) ? c0[k] : per.reduce((s, x) => s + (x[k] as number), 0))
     const c: Calc = { ...c0, t: sum('t'), packs: sum('packs') }
     return { area, c }
@@ -468,9 +486,28 @@ export default function SeedPlanning() {
   const priceTitle = (p: SeedPrice) => `${p.supplier ?? ''}${p.own ? ' · вътрешна цена' : ''}${p.offers && p.offers > 1 ? ` · ${p.offers} оферти` : ''}`
   const qtyUnit = (packs: boolean) => <span className="muted"> {packs ? 'торби' : 'т'}</span>
 
+  // ефектът от „По поле“ спрямо „По култура“ за показаните БЗС (т и торби поотделно)
+  const diffTotal = useMemo(() => {
+    let t = 0, packs = 0
+    for (const p of view) for (const l of linesByPlanting.get(p.planting_id) ?? []) { if (l.diff == null) continue; if (l.unit === 'packs') packs += l.diff; else t += l.diff }
+    const f = (v: number, d: 0 | 1 | 2) => `${v > 0 ? '+' : ''}${fmtN(Math.round(v * 100) / 100, d)}`
+    return [t ? `${f(t, 2)} т` : '', packs ? `${f(packs, 1)} торби` : ''].filter(Boolean).join(', ')
+  }, [view, linesByPlanting])
+
+  async function switchOverage(m: OverageMode) {
+    if (!ovMode.orgId || ovMode.seasonId == null || m === ovMode.mode) return
+    const ok = await confirm(`Количествата за сезон ${ovMode.season} ще се преизчислят по „${OVERAGE_MODE_LABEL[m]}“:\n${MODE_TEXT[m]}.\n\nРъчният % на реда остава с предимство. Засяга планирането, рекапитулацията и заявката за целия сезон.`, { ok: `Превключи на „${OVERAGE_MODE_LABEL[m]}“` })
+    if (!ok) return
+    setBusy(true); setMsg(null); setError(null)
+    const err = await saveOverageMode(ovMode.orgId, ovMode.seasonId, m)
+    if (err) setError(`Режимът не е сменен: ${err}`)
+    else { setMsg(`Преразходът за сезон ${ovMode.season} е „${OVERAGE_MODE_LABEL[m]}“.`); await load() }
+    setBusy(false)
+  }
+
   function exportXlsx() {
     const headers = ['БЗС', 'Фирма', 'Стопанска база', 'Култура', 'Потенциал', 'Площ, дка', 'Планирана технология', 'Сорт / хибрид', 'Тип масло (хибрид)', 'Херб. техн. (хибрид)', 'Селекционер', 'Добавка', 'Размножение', 'Произход',
-      'Маса 1000 сем., г', 'Кълняемост, %', 'Кълняеми сем./м²', 'Семена/м²', 'Норма', 'Ед. норма', 'Ръчна норма', '% Презастъпване', 'Презастъпване от', 'Нужда', 'С презастъпване', 'Ед. количество',
+      'Маса 1000 сем., г', 'Кълняемост, %', 'Кълняеми сем./м²', 'Семена/м²', 'Норма', 'Ед. норма', 'Ръчна норма', '% Презастъпване', 'Презастъпване от', 'Нужда', 'С презастъпване', 'Ед. количество', 'Разлика поле − култура',
       'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'EUR/дка', 'Забележка']
     const rowsFor = (p: Planting): Cell[][] => {
       const out: Cell[][] = []
@@ -489,7 +526,7 @@ export default function SeedPlanning() {
           v?.name ?? '', mis ? red(v?.oil_type ?? '') : v?.oil_type ?? null, herbLabel(v?.herbicide_tech), v?.breeder_id != null ? breederName.get(v.breeder_id) ?? null : null, l.ps.addon ?? null, b?.reproduction_id != null ? reproById.get(b.reproduction_id) ?? null : null, l.ps.seed_origin,
           l.calc.tkw, l.calc.germ, solid ? Number(l.ps.target_rate) : null, l.calc.totalSeedsM2 == null ? null : round1(l.calc.totalSeedsM2),
           kg ? l.calc.kgDa : solid ? l.calc.kgDaInfo : Number(l.ps.target_rate), kg ? 'кг/дка' : solid ? 'кг/дка (инф.)' : 'сем./дка',
-          l.calc.manual, l.calc.overagePct, ovSourceText(l.calc.overage), l.need ?? (l.calc.missing ? red('липсват данни') : null), l.withOverage ?? (l.calc.missing ? red('липсват данни') : null), l.unit === 'packs' ? 'торби' : 'т',
+          l.calc.manual, l.calc.overagePct, ovSourceText(l.calc.overage), l.need ?? (l.calc.missing ? red('липсват данни') : null), l.withOverage ?? (l.calc.missing ? red('липсват данни') : null), l.unit === 'packs' ? 'торби' : 'т', l.diff,
           l.price?.supplier ?? null, l.price?.price ?? null, l.price ? UNIT_TEXT[l.price.unit] : null, l.value,
           l.value != null && area ? Math.round((l.value / Number(area)) * 100) / 100 : null,
           l.calc.missing ? red(`липсват данни${l.calc.missingWhat.length ? `: ${l.calc.missingWhat.join(', ')}` : ''}`) : null])
@@ -515,7 +552,10 @@ export default function SeedPlanning() {
     }
     if (group === 'none') view.forEach((p) => rows.push(...rowsFor(p)))
     else { groups.forEach(walk); rows.push([]); rows.push(subRow({ key: 'all', label: 'ОБЩО', level: 0, items: view, children: [], tot: groupTotals(view.map(qtyOf)) })) }
-    downloadXlsx(`планиране_семена_${new Date().toISOString().slice(0, 10)}.xlsx`, 'Планиране семена', headers, rows)
+    downloadXlsxBook(`планиране_семена_${new Date().toISOString().slice(0, 10)}.xlsx`, [{
+      name: 'Планиране семена', headers, rows,
+      headRows: [[`Сезон ${ovMode.season} · Преразход: ${OVERAGE_MODE_LABEL[ovMode.mode]} (${MODE_TEXT[ovMode.mode]})`]],
+    }])
   }
 
   const renderRow = (p: Planting) => {
@@ -596,6 +636,7 @@ export default function SeedPlanning() {
                   )}</td>)}
                   {vis('need') && (<td className="num">{s?.need != null ? <>{fmtQ(s.need, packs)}{qtyUnit(packs)}</> : (s?.missing ? <span className="chip err" title={c?.missingWhat.length ? `Липсва: ${c.missingWhat.join(', ')}` : undefined}>липсват данни</span> : '')}</td>)}
                   {vis('withov') && (<td className="num" title={c ? `Презастъпване ${fmtMaybe(c.overagePct)} % – ${ovSourceText(c.overage)}` : undefined}>{s?.withOverage != null ? <>{fmtQ(s.withOverage, packs)}{qtyUnit(packs)}</> : (s?.missing ? <span className="chip err" title={c?.missingWhat.length ? `Липсва: ${c.missingWhat.join(', ')}` : undefined}>липсват данни</span> : '')}</td>)}
+                  {vis('ovdiff') && (<td className="num">{(() => { const d = diffOf(ls); return d == null ? '' : <span className={d === 0 ? 'muted' : undefined}>{d > 0 ? '+' : ''}{fmtQ(d, packs)}{qtyUnit(packs)}</span> })()}</td>)}
                   {vis('price') && (<td className="num">{!l0 ? '' : price && sameVariety ? <span title={priceTitle(price)}>{priceText(price)}</span> : <span className="chip warn" title="Няма избрана оферта за сорта и сезона (Планиране семена → Оферти)">—</span>}</td>)}
                   {vis('value') && (<td className="num">{!l0 ? '' : s?.mismatch ? <span className="chip warn" title="Цената е за торба, а количеството е в т (или обратно) – не се превръща">мерна единица</span> : s?.value != null ? fmtN(s.value, 2) : s?.noPrice ? '—' : ''}</td>)}
                   {vis('eurda') && (<td className="num">{s?.value != null && (p.planted_area_da ?? 0) > 0 ? fmtN(s.value / (p.planted_area_da as number), 2) : ''}</td>)}
@@ -649,6 +690,14 @@ export default function SeedPlanning() {
           <input type="checkbox" checked={onlyEmpty} onChange={(e) => setOnlyEmpty(e.target.checked)} /> Само без сорт
         </label>
         <DensityToggle />
+        <span className={`density ov-mode${ovMode.canEdit ? '' : ' ro'}`} role="group" aria-label="Преразход за сезона"
+          title={!ovMode.ok ? 'Режимът на преразхода още не е наличен в базата – смята се по поле' : `Преразход за сезон ${ovMode.season}: ${MODE_TEXT[ovMode.mode]}${ovMode.canEdit ? '' : ' (само за четене – смяната е за администратор или агроном без ограничение по база)'}${diffTotal ? ` · „По поле“ спрямо „По култура“: ${diffTotal}` : ''}`}>
+          <span className="ov-mode-lbl">Преразход:</span>
+          {(['work_field', 'crop'] as const).map((m) => (
+            <button key={m} type="button" className={ovMode.mode === m ? 'on' : undefined} aria-pressed={ovMode.mode === m}
+              disabled={!ovMode.ok || !ovMode.canEdit || busy || ovMode.mode === m} onClick={() => void switchOverage(m)}>{OVERAGE_MODE_LABEL[m]}</button>
+          ))}
+        </span>
         <button className="btn outline btn-ic" onClick={() => setImportOpen(true)} title="Импорт от таблица" aria-label="Импорт от таблица">
           <FileInput size={16} aria-hidden="true" /><span className="btn-text">Импорт</span>
         </button>
@@ -777,7 +826,7 @@ export default function SeedPlanning() {
       <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
         Масата на 1000 семена, кълняемостта и нормата се променят с клик в клетката. <span className="own-val">Синьо с пунктир</span> = въведено за това БЗС (празно връща стойността от партидата/сорта).
         {' '}<span className="manual manual-bg">Синя норма</span> = ръчна; ↺ връща изчислената. Торби с 1 знак, тонове с 2 знака; заявката е от „С презастъпване“.
-        {' '}Презастъпване: <span className="ov-mark ov-manual">Р</span> ръчен (↺ го изчиства), <span className="ov-mark ov-work_field">П</span> от обработваемото поле (слети / редови), <span className="ov-mark ov-crop">К</span> default на културата.
+        {' '}Презастъпване: <span className="ov-mark ov-manual">Р</span> ръчен (↺ го изчиства), <span className="ov-mark ov-work_field">П</span> от обработваемото поле (слети / редови) – само в режим „По поле“, <span className="ov-mark ov-crop">К</span> default на културата. Режимът „Преразход“ е за целия сезон на организацията.
       </div>
     </>
   )

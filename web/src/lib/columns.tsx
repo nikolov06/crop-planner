@@ -1,20 +1,32 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { moveKey, orderCols } from './colorder'
 
 // Показване/скриване и подреждане на колони с запомняне на избора (в браузъра на потребителя, до следваща промяна).
 const KEY = (k: string) => `cp.cols.${k}`
 const ORDER_KEY = (k: string) => `cp.colorder.${k}`
 
-export function useHiddenCols(screen: string) {
-  const [hidden, setHidden] = useState<Set<string>>(() => {
+// optIn – колони, скрити по подразбиране (показват се само след отметка); в записа са с „+“ отпред (+ключ = показана).
+export function useHiddenCols(screen: string, optIn: string[] = []) {
+  const opt = useMemo(() => new Set(optIn), [optIn.join('|')]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [stored, setHidden] = useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem(KEY(screen))
       return new Set<string>(raw ? (JSON.parse(raw) as string[]) : [])
     } catch { return new Set<string>() }
   })
   const save = (s: Set<string>) => { try { localStorage.setItem(KEY(screen), JSON.stringify(Array.from(s))) } catch { /* без запомняне */ } }
-  const toggle = (k: string) => setHidden((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); save(n); return n })
-  const showAll = () => { const n = new Set<string>(); save(n); setHidden(n) }
+  const toggle = (k: string) => setHidden((prev) => {
+    const n = new Set(prev), x = opt.has(k) ? `+${k}` : k
+    if (n.has(x)) n.delete(x); else n.add(x)
+    save(n); return n
+  })
+  const showAll = () => { const n = new Set<string>(Array.from(opt, (k) => `+${k}`)); save(n); setHidden(n) }
+  // скритите колони (за филтрите и отметките): обикновените – записаните; optIn – без „+“
+  const hidden = useMemo(() => {
+    const h = new Set(Array.from(stored).filter((k) => !k.startsWith('+')))
+    for (const k of opt) if (!stored.has(`+${k}`)) h.add(k)
+    return h
+  }, [stored, opt])
   const [order, setOrder] = useState<string[]>(() => {
     try { const raw = localStorage.getItem(ORDER_KEY(screen)); return raw ? (JSON.parse(raw) as string[]) : [] } catch { return [] }
   })

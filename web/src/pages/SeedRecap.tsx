@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { cropLabel } from '../lib/format'
 import { useTable } from '../lib/tablehead'
 import { EMPTY as EMPTY_V, isActive, type ColDef, type TableState } from '../lib/tablefilter'
-import { type Crop, type SeedPrice } from '../lib/seedcalc'
+import { OVERAGE_MODE_LABEL, type Crop, type OverageMode, type SeedPrice } from '../lib/seedcalc'
 import { loadSeasons, loadSeedData, rateForAvg, rateUnitOf, seedLine, type Planting, type Season, type SeedLine } from '../lib/seeddata'
 import { RECAP_GROUPS, breederTotals, buildSeedRecap, buildSeedRecapByBreeder, cropTotals, oilSubtotals, orderLines, type BreederTotal, type Qty, type RecapGroup, type RecapInput, type RecapNode } from '../lib/seedrecap'
 
@@ -47,6 +47,7 @@ export default function SeedRecap() {
   const [rows, setRows] = useState<Row[]>([])
   const [prices, setPrices] = useState<Map<string, SeedPrice>>(new Map())
   const [noSeed, setNoSeed] = useState(0)
+  const [ovMode, setOvMode] = useState<OverageMode>('crop')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [closed, setClosed] = useState<Set<string>>(new Set())
@@ -77,11 +78,11 @@ export default function SeedRecap() {
         const p = plById.get(ps.planting_id); const crop = p ? cropById.get(p.crop_id) : undefined
         if (!p || !crop) continue
         withSeed.add(p.planting_id)
-        const line = seedLine(crop, ps, ps.batch_id ? batchById.get(ps.batch_id) : undefined, varById.get(ps.variety_id), d.prices.get(ps.variety_id), p.work_field)
+        const line = seedLine(crop, ps, ps.batch_id ? batchById.get(ps.batch_id) : undefined, varById.get(ps.variety_id), d.prices.get(ps.variety_id), p.work_field, p.overage_mode)
         const v = varById.get(ps.variety_id)
         out.push({ p, crop, line, variety: v?.name ?? '—', oil: v?.oil_type ?? null, herb: v?.herbicide_tech ?? null, breeder: v?.breeder_id != null ? brName.get(v.breeder_id) ?? null : null })
       }
-      setRows(out); setPrices(d.prices); setNoSeed(d.plantings.filter((p) => !withSeed.has(p.planting_id)).length); setError(null)
+      setRows(out); setPrices(d.prices); setOvMode(d.overage.modeFor(d.plantings[0]?.organization_id)); setNoSeed(d.plantings.filter((p) => !withSeed.has(p.planting_id)).length); setError(null)
     }).catch((e) => { if (!off) setError((e as Error).message) }).finally(() => { if (!off) setLoading(false) })
     return () => { off = true }
   }, [seasonId])
@@ -236,10 +237,11 @@ export default function SeedRecap() {
         r.line.calc.missing ? red(`липсват данни${r.line.calc.missingWhat.length ? `: ${r.line.calc.missingWhat.join(', ')}` : ''}`) : null])
     const byBr: Cell[][] = brT.view.map((b) => [b.breeder ?? '— без селекционер', b.varieties, b.bzs, Math.round(b.area * 100) / 100,
       b.order.packs || null, b.order.t || null, b.value, [b.priceMissing ? 'стойността е непълна (сорт без избрана оферта)' : '', b.missing ? `${b.missing} БЗС: липсват данни` : ''].filter(Boolean).join('; ') || null])
+    const ovHead = bold(`Сезон ${seasonLabel} · Преразход: ${OVERAGE_MODE_LABEL[ovMode]}`)
     downloadXlsxBook(`заявка_семена_${seasonLabel.replace('/', '-')}.xlsx`, [
-      { name: 'Заявка', headers: ['База', 'Култура', 'Сорт / хибрид', 'Селекционер', 'Тип масло', 'Херб. техн.', 'Планирана техн. (БЗС)', 'Мерна ед.', 'БЗС', 'дка', 'Нужда', 'С презастъпване', 'За заявка', 'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'Забележка'], rows: order },
-      { name: 'По селекционер', headers: ['Селекционер', 'Сортове', 'БЗС', 'дка', 'За заявка, торби', 'За заявка, т', 'Стойност EUR', 'Забележка'], rows: byBr },
-      { name: 'Детайл по БЗС', headers: ['База', 'Фирма', 'Култура', 'Сорт / хибрид', 'Селекционер', 'Планирана технология', 'Тип масло (хибрид)', 'Херб. техн. (хибрид)', 'Добавка', 'БЗС', 'дка', 'Норма', 'Ед. норма', '% Презастъпване', 'Нужда', 'С презастъпване', 'Мерна ед.', 'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'Забележка'], rows: detail },
+      { name: 'Заявка', headRows: [[ovHead]], headers: ['База', 'Култура', 'Сорт / хибрид', 'Селекционер', 'Тип масло', 'Херб. техн.', 'Планирана техн. (БЗС)', 'Мерна ед.', 'БЗС', 'дка', 'Нужда', 'С презастъпване', 'За заявка', 'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'Забележка'], rows: order },
+      { name: 'По селекционер', headRows: [[ovHead]], headers: ['Селекционер', 'Сортове', 'БЗС', 'дка', 'За заявка, торби', 'За заявка, т', 'Стойност EUR', 'Забележка'], rows: byBr },
+      { name: 'Детайл по БЗС', headRows: [[ovHead]], headers: ['База', 'Фирма', 'Култура', 'Сорт / хибрид', 'Селекционер', 'Планирана технология', 'Тип масло (хибрид)', 'Херб. техн. (хибрид)', 'Добавка', 'БЗС', 'дка', 'Норма', 'Ед. норма', '% Презастъпване', 'Нужда', 'С презастъпване', 'Мерна ед.', 'Доставчик', 'Цена EUR без ДДС', 'Ед. цена', 'Стойност EUR', 'Забележка'], rows: detail },
     ])
   }
 
@@ -318,7 +320,7 @@ export default function SeedRecap() {
     <>
       <div className="page-head">
         <h1>Планиране семена → Рекапитулация</h1>
-        <span className="muted">{loading ? 'Зареждане…' : `${tree.n} реда семена · ${fmtN(tree.area, 0)} дка${noSeed ? ` · ${noSeed} БЗС без сорт (не влизат)` : ''}`}</span>
+        <span className="muted">{loading ? 'Зареждане…' : `${tree.n} реда семена · ${fmtN(tree.area, 0)} дка · преразход ${OVERAGE_MODE_LABEL[ovMode].toLowerCase()}${noSeed ? ` · ${noSeed} БЗС без сорт (не влизат)` : ''}`}</span>
       </div>
       {error && <div className="banner err" role="alert">Грешка: {error}</div>}
 

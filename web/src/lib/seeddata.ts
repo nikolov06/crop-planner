@@ -1,7 +1,7 @@
 // Данни за „Планиране семена“ и рекапитулацията: БЗС, семена, култури, сортове, партиди и избраните оферти.
 import { supabase } from './supabase'
 import type { Breeder } from './seedtech'
-import { calcRow, round1, round2, seedCost, type Batch, type Calc, type Crop, type QtyUnit, type SeedPrice, type Variety, type WorkFieldOverage } from './seedcalc'
+import { calcRow, overageDiff, round1, round2, seedCost, type Batch, type Calc, type Crop, type OverageMode, type QtyUnit, type SeedPrice, type Variety, type WorkFieldOverage } from './seedcalc'
 
 export type Planting = {
   planting_id: string
@@ -20,6 +20,8 @@ export type Planting = {
   planned_oil_type?: string | null
   /** обработваемото поле на БЗС и неговото презастъпване (слети / редови); null = БЗС без поле */
   work_field?: WorkFieldOverage | null
+  /** режимът на преразхода за сезона в организацията на БЗС („По поле“ / „По култура“) */
+  overage_mode?: OverageMode
 }
 export type PSeed = {
   planting_seed_id: string
@@ -74,16 +76,47 @@ export async function loadSeedData(seasonId: number) {
     .filter((p) => withSeeding.has(p.crop_id))
   const planned = await loadPlannedTech()
   const wfByField = await loadWorkFieldOverage()
+  const overage = await loadOverageMode(seasonId)
   for (const p of plantings) {
     p.planned_oil_type = planned.get(p.planting_id) ?? null
     p.work_field = p.field_id ? wfByField.get(p.field_id) ?? null : null
+    p.overage_mode = overage.modeFor(p.organization_id)
   }
   const ids = new Set(plantings.map((p) => p.planting_id))
   const pseeds = (await fetchAll<PSeed>((f, t) => supabase.from('planting_seed').select('*').order('planting_seed_id').range(f, t)))
     .filter((s) => ids.has(s.planting_id) && (s.source ?? 'plan') === 'plan') // историята от AgroVIR не е план
   const prices = await loadSeedPrices(seasonId)
   const breeders = await loadBreeders()
-  return { crops, varieties, batches, repros, plantings, pseeds, breeders, ...prices }
+  return { crops, varieties, batches, repros, plantings, pseeds, breeders, overage, ...prices }
+}
+
+/**
+ * Режим на преразхода за сезона по организация (season_org_setting). Без запис – „По култура“.
+ * Преди миграция 20261210120000 таблицата липсва (ok = false) – тогава „По поле“, както смяташе v_seed_calc дотогава.
+ */
+export type OverageModes = { ok: boolean; byOrg: Map<string, OverageMode>; modeFor: (orgId: string | null | undefined) => OverageMode }
+export async function loadOverageMode(seasonId: number): Promise<OverageModes> {
+  const byOrg = new Map<string, OverageMode>()
+  const r = await supabase.from('season_org_setting').select('organization_id,overage_mode').eq('season_id', seasonId)
+  const ok = !r.error
+  for (const x of (r.data ?? []) as { organization_id: string; overage_mode: OverageMode }[]) byOrg.set(x.organization_id, x.overage_mode)
+  return { ok, byOrg, modeFor: (org) => (!ok ? 'work_field' : (org && byOrg.get(org)) || 'crop') }
+}
+
+/** Може ли текущият потребител да сменя режима за организацията (като app.can_edit без база: администратор или агроном без ограничение по база). */
+export async function canEditOrg(orgId: string): Promise<boolean> {
+  const u = await supabase.auth.getUser()
+  const uid = u.data.user?.id
+  if (!uid) return false
+  const r = await supabase.from('app_user_role').select('role,farm_base_id').eq('user_id', uid).eq('organization_id', orgId)
+  if (r.error) return false
+  return ((r.data ?? []) as { role: string; farm_base_id: string | null }[]).some((x) => x.role === 'admin' || (x.role === 'agronomist' && x.farm_base_id == null))
+}
+
+/** Смяна на режима (RPC set_seed_overage_mode – проверява правата в базата). Връща текста на грешката или null. */
+export async function saveOverageMode(orgId: string, seasonId: number, mode: OverageMode): Promise<string | null> {
+  const r = await supabase.rpc('set_seed_overage_mode', { p_organization_id: orgId, p_season_id: seasonId, p_mode: mode })
+  return r.error ? r.error.message : null
 }
 
 /** Селекционерите (номенклатура). Празно, ако таблицата я няма. */
@@ -138,16 +171,19 @@ export type SeedLine = {
   price?: SeedPrice
   value: number | null
   mismatch: boolean
+  /** разлика „поле − култура“ в количеството с преразход (т / торби); null – липсват данни */
+  diff: number | null
 }
-export function seedLine(crop: Crop, ps: PSeed, b: Batch | undefined, v: Variety | undefined, price: SeedPrice | undefined, wf?: WorkFieldOverage | null): SeedLine {
-  const calc = calcRow(crop, ps, b, v, wf)
+export function seedLine(crop: Crop, ps: PSeed, b: Batch | undefined, v: Variety | undefined, price: SeedPrice | undefined, wf?: WorkFieldOverage | null, mode?: OverageMode): SeedLine {
+  const calc = calcRow(crop, ps, b, v, wf, mode)
   const unit: QtyUnit = crop.order_unit === 'packs' ? 'packs' : 't'
   const r = unit === 'packs' ? round1 : round2
   const need = unit === 'packs' ? calc.needPacks : calc.needT
   const ov = unit === 'packs' ? calc.packs : calc.t
   const withOverage = ov == null ? null : r(ov)
   const cost = seedCost(withOverage, unit, price)
-  return { ps, calc, unit, need: need == null ? null : r(need), withOverage, price, value: cost.value == null ? null : round2(cost.value), mismatch: cost.mismatch }
+  return { ps, calc, unit, need: need == null ? null : r(need), withOverage, price, value: cost.value == null ? null : round2(cost.value), mismatch: cost.mismatch,
+    diff: overageDiff(crop, ps, b, v, wf).value }
 }
 
 export const rateUnitOf = (crop: Crop) => (crop.order_unit === 'kg' ? 'кг/дка' : crop.seeding_method === 'solid' ? 'к.с./м²' : 'сем./дка')
@@ -166,7 +202,7 @@ export async function loadSeedNeedByVariety(seasonId: number): Promise<Map<strin
   for (const ps of d.pseeds) {
     const p = plById.get(ps.planting_id); const crop = p ? cropById.get(p.crop_id) : undefined
     if (!p || !crop) continue
-    const l = seedLine(crop, ps, ps.batch_id ? batchById.get(ps.batch_id) : undefined, varById.get(ps.variety_id), undefined, p.work_field)
+    const l = seedLine(crop, ps, ps.batch_id ? batchById.get(ps.batch_id) : undefined, varById.get(ps.variety_id), undefined, p.work_field, p.overage_mode)
     const x = out.get(ps.variety_id) ?? { unit: l.unit, qty: null, bzs: 0, area: 0, missing: 0, missingWhat: [] }
     x.bzs++; x.area += Number(ps.area_da)
     if (l.withOverage == null) { x.missing++; for (const w of l.calc.missingWhat) if (!x.missingWhat.includes(w)) x.missingWhat.push(w) }
