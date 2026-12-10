@@ -11,6 +11,7 @@
   --ink-muted: #5c6760;
   --nav: #17382c;
   --nav-ink: #d5e5dc;
+  --nav-accent: #5fae84; /* акцентното зелено, изсветлено за тъмната лента */
   --accent: #1f5c45;
   --accent-deep: #143d2e;
   --ok-bg: #e3efe8;
@@ -59,26 +60,75 @@ button, input, select { font: inherit; color: inherit; }
 .sidebar {
   flex: 1 1 220px; max-width: 260px; min-width: 200px;
   background: var(--nav); color: var(--nav-ink);
-  padding: 28px 16px; display: flex; flex-direction: column; gap: 6px;
+  padding: 20px 12px 20px 16px; display: flex; flex-direction: column; gap: 4px;
+  position: sticky; top: 0; align-self: flex-start; height: 100vh; overflow-y: auto;
 }
-.brand { font-size: 18px; font-weight: 700; color: #fff; padding: 0 12px 20px 12px; }
+.nav-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 0 14px 0; }
+.brand { font-size: 18px; font-weight: 700; color: #fff; padding: 0 12px; }
+.nav-toggle {
+  all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; flex: none; border-radius: var(--radius-md); color: var(--nav-ink);
+}
+.nav-toggle:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.nav-toggle:focus-visible, .nav-item:focus-visible { outline: 2px solid var(--nav-accent); outline-offset: 1px; }
 .nav-item {
-  display: flex; align-items: center; min-height: 44px; padding: 10px 12px;
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 12px;
   border-radius: var(--radius-md); font-size: 15px; text-decoration: none;
   color: var(--nav-ink); background: transparent; border: 0; text-align: left; cursor: pointer; width: 100%;
 }
 .nav-item:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
-.nav-item[aria-current='page'] { background: var(--accent); color: #fff; font-weight: 600; }
-.nav-group { display: flex; justify-content: space-between; align-items: center; }
-.nav-group[data-active='true'] { color: #fff; font-weight: 600; }
-.nav-sub { padding-left: 28px; font-size: 14px; }
+.nav-ic { flex: none; }
+.nav-label { flex: 1; min-width: 0; }
+/* активната точка: плътен зелен фон, удебелен текст, светла линия вляво */
+.nav-item[aria-current='page'] { background: var(--accent); color: #fff; font-weight: 700; box-shadow: inset 3px 0 0 var(--nav-accent), 0 1px 2px rgba(0, 0, 0, 0.25); }
+.nav-item[aria-current='page'] .nav-ic { color: #fff; }
+/* родителят на активната подточка */
+.nav-group[data-active='true'] { color: #fff; font-weight: 700; background: rgba(255, 255, 255, 0.07); }
+.nav-group[data-active='true'] .nav-ic { color: var(--nav-accent); }
+/* стрелка › → ⌄ при разгъване */
+.nav-caret { flex: none; opacity: 0.8; transition: transform 0.2s ease; }
+.nav-group[aria-expanded='true'] .nav-caret { transform: rotate(90deg); }
+/* подменю: плавно отваряне (височина 0fr → 1fr), по-тъмен фон, зелена линия вляво, отстъп на подточките */
+.nav-collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.22s ease; }
+.nav-collapse[data-open='true'] { grid-template-rows: 1fr; }
+.nav-collapse > .nav-children { min-height: 0; overflow: hidden; opacity: 0; visibility: hidden; transition: opacity 0.18s ease, visibility 0s linear 0.22s, margin 0.22s ease, padding 0.22s ease; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }
+.nav-collapse[data-open='true'] > .nav-children { opacity: 1; visibility: visible; transition: opacity 0.18s ease 0.04s, visibility 0s, margin 0.22s ease, padding 0.22s ease; margin-top: 2px; margin-bottom: 6px; padding-top: 4px; padding-bottom: 4px; }
+.nav-children {
+  display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px 20px; padding: 4px 4px 4px 6px;
+  background: rgba(0, 0, 0, 0.22); border-left: 3px solid var(--nav-accent); border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-caret, .nav-collapse, .nav-collapse > .nav-children { transition: none; }
+}
+.nav-sub { font-size: 14px; min-height: 38px; padding: 8px 10px 8px 12px; }
 .nav-sep { height: 1px; background: rgba(255, 255, 255, 0.14); margin: 10px 12px; }
 .nav-spacer { flex: 1; }
 .nav-user { font-size: 13px; color: var(--nav-ink); padding: 8px 12px 0 12px; word-break: break-all; }
+/* свита лента: само икони */
+.sidebar.collapsed { flex: 0 0 56px; max-width: 56px; min-width: 56px; padding: 14px 6px; align-items: center; }
+.sidebar.collapsed .nav-head { padding-bottom: 10px; justify-content: center; }
+.sidebar.collapsed .nav-item { width: 44px; justify-content: center; padding: 10px 0; }
+.sidebar.collapsed .nav-sep { width: 32px; margin: 8px 0; }
+.sidebar.collapsed .nav-group[data-active='true'] { background: var(--accent); color: #fff; box-shadow: inset 3px 0 0 var(--nav-accent); }
+.sidebar.collapsed .nav-group[data-active='true'] .nav-ic { color: #fff; }
+.sidebar.collapsed .nav-group[data-flyout='true'] { background: rgba(255, 255, 255, 0.16); color: #fff; }
+/* изскачащо подменю (flyout) и tooltip в свит режим */
+.nav-flyout {
+  position: fixed; z-index: 90; min-width: 200px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--nav); color: var(--nav-ink); border-left: 3px solid var(--nav-accent);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0; box-shadow: 0 10px 28px rgba(10, 20, 15, 0.35);
+}
+.nav-flyout-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #fff; opacity: 0.75; padding: 6px 12px 4px; }
+.nav-tip { z-index: 95; white-space: nowrap; }
 .content { flex: 999 1 560px; min-width: 0; padding: 32px 40px; display: flex; flex-direction: column; gap: 20px; }
 @media (max-width: 860px) {
-  .sidebar { max-width: none; flex-basis: 100%; padding: 16px; flex-direction: row; flex-wrap: wrap; align-items: center; }
-  .brand { padding: 0 12px 0 0; }
+  .sidebar, .sidebar.collapsed { max-width: none; min-width: 0; flex-basis: 100%; height: auto; position: static; overflow: visible; padding: 12px 16px; flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .nav-head { padding: 0 8px 0 0; }
+  .brand { padding: 0 8px 0 0; }
+  .nav-item { width: auto; }
+  .nav-children { flex-direction: row; flex-wrap: wrap; margin-left: 0; }
+  .nav-collapse { display: contents; }
+  .nav-collapse:not([data-open='true']) { display: none; }
   .nav-sep, .nav-spacer { display: none; }
   .nav-user { display: none; }
   .content { padding: 20px 16px; }
@@ -273,7 +323,7 @@ table.grid th.th-group { text-align: center; border-bottom: 1px solid var(--bord
 .bar > div { height: 100%; border-radius: 99px; }
 .banner svg { vertical-align: -1px; }
 
-/* Сеитбооборот → Списък: колоните са колкото съдържанието; излишното място отива в последната колона. */
+/* Сеитбооборот → Списък БЗС: колоните са колкото съдържанието; излишното място отива в последната колона. */
 table.grid.rot { table-layout: auto; width: max-content; min-width: 100%; }
 table.grid.rot th, table.grid.rot td { white-space: nowrap; }
 /* „Свиване до съдържанието“ за всички колони без последната (действия), която поема остатъка */
@@ -284,14 +334,6 @@ table.grid.rot tr.filter-row th > .input.fi { contain: inline-size; width: 100%;
 /* Наименование: до ~320px, после многоточие (пълното име е в title) */
 table.grid.rot .name { max-width: 340px; }
 table.grid.rot .name-text { display: inline-block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
-/* Sticky вляво: чекбокс + Наименование */
-table.grid.rot { --chk-w: 36px; }
-table.grid.rot th:first-child, table.grid.rot td:first-child { width: var(--chk-w); min-width: var(--chk-w); max-width: var(--chk-w); padding-left: 10px; padding-right: 0; }
-table.grid.rot th:nth-child(2), table.grid.rot td:nth-child(2) { position: sticky; left: var(--chk-w); z-index: 2; background: var(--surface-card); box-shadow: inset -1px 0 0 var(--border-soft); }
-table.grid.rot thead th:nth-child(2) { z-index: 3; }
-table.grid.rot tr.filter-row th:nth-child(2) { background: var(--surface-subtle); }
-table.grid.rot tr.row:hover td:nth-child(2) { background: var(--surface-subtle); }
-table.grid.rot tr.open td:nth-child(2) { background: #f1f5f2; }
 table.grid.rot tr.detail td:first-child { position: static; width: auto; min-width: 0; max-width: none; padding: 16px 12px 16px 44px; white-space: normal; }
 /* Подраздели вътре в екран (напр. Оферти: Сравнение по сорт | Списък оферти) */
 .subtabs { display: flex; gap: 8px; margin: 4px 0 12px; flex-wrap: wrap; }
@@ -375,3 +417,42 @@ table.grid.offer-lines th:first-child, table.grid.offer-lines td:first-child { p
 /* таблици, които се свиват по съдържанието (Номенклатури); дълъг текст – на редове */
 table.grid.fit { width: auto; }
 table.grid td.wrap { white-space: normal; min-width: 220px; max-width: 380px; }
+
+/* ---------- широки таблици (lib/WideTable.tsx): плъзгач и горе, вертикално превъртане вътре, заковани заглавия и първите две колони ---------- */
+.card.wt { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.wt-top { flex: none; overflow-x: scroll; overflow-y: hidden; border-bottom: 1px solid var(--border-soft); }
+.wt-top[hidden] { display: none; }
+.wt-top > div { height: 1px; }
+.wt-scroll { overflow: auto; min-height: 0; }
+/* плъзгачите: винаги видими и дебели (Windows Chrome/Edge – без overlay; macOS – и без „само при превъртане“) */
+.wt-top::-webkit-scrollbar, .wt-scroll::-webkit-scrollbar { width: 14px; height: 14px; }
+.wt-top::-webkit-scrollbar-track, .wt-scroll::-webkit-scrollbar-track { background: var(--surface-subtle); }
+.wt-top::-webkit-scrollbar-thumb, .wt-scroll::-webkit-scrollbar-thumb { background: #a3aaa3; border-radius: 8px; border: 3px solid var(--surface-subtle); min-width: 40px; min-height: 40px; }
+.wt-top::-webkit-scrollbar-thumb:hover, .wt-scroll::-webkit-scrollbar-thumb:hover { background: #6f7a72; }
+.wt-scroll::-webkit-scrollbar-corner { background: var(--surface-subtle); }
+@supports not selector(::-webkit-scrollbar) {
+  .wt-top, .wt-scroll { scrollbar-width: auto; scrollbar-color: #a3aaa3 var(--surface-subtle); }
+}
+/* separate – рамките остават със заковани клетки при превъртане */
+.wt-scroll table.grid { --chk-w: 36px; border-collapse: separate; border-spacing: 0; }
+.wt-scroll table.grid thead th { position: sticky; top: 0; z-index: 4; background: var(--surface-card); }
+.wt-scroll table.grid th:first-child, .wt-scroll table.grid td:first-child:not([colspan]) {
+  position: sticky; left: 0; z-index: 2; width: var(--chk-w); min-width: var(--chk-w); max-width: var(--chk-w); padding-left: 10px; padding-right: 0;
+}
+.wt-scroll table.grid th:nth-child(2), .wt-scroll table.grid td:nth-child(2) {
+  position: sticky; left: var(--chk-w); z-index: 2; box-shadow: inset -1px 0 0 var(--border-soft);
+}
+.wt-scroll table.grid thead th:first-child, .wt-scroll table.grid thead th:nth-child(2) { z-index: 6; }
+/* непрозрачен фон на заковани клетки – и в цвета на реда */
+.wt-scroll table.grid td:first-child, .wt-scroll table.grid td:nth-child(2) { background: var(--surface-card); }
+.wt-scroll table.grid tr.row:hover td { background: var(--surface-subtle); }
+.wt-scroll table.grid tr.open td { background: #f1f5f2; }
+.wt-scroll table.grid tr.picked td { background: var(--ok-bg); }
+.wt-scroll table.grid tr.warn-row td { background: #fdf3f1; }
+.wt-scroll table.grid tr.detail td, .wt-scroll table.grid tr.grp-row td, .wt-scroll table.grid tr.lvl-sub td, .wt-scroll table.grid tr.lvl-total td { background: var(--surface-subtle); }
+.wt-scroll table.grid tr.lvl-base td { background: #e6eee8; }
+.wt-scroll table.grid tr.lvl-crop td { background: #f3f7f4; }
+/* лека сянка при превъртане: под заглавията (вертикално) и вдясно от името (хоризонтално) */
+.wt-sy table.grid thead th { box-shadow: 0 3px 5px -3px rgba(20, 30, 25, 0.28); }
+.wt-sx table.grid th:nth-child(2), .wt-sx table.grid td:nth-child(2) { box-shadow: inset -1px 0 0 var(--border), 7px 0 7px -5px rgba(20, 30, 25, 0.28); }
+.wt-sx.wt-sy table.grid thead th:nth-child(2) { box-shadow: inset -1px 0 0 var(--border), 7px 0 7px -5px rgba(20, 30, 25, 0.28), 0 3px 5px -3px rgba(20, 30, 25, 0.28); }

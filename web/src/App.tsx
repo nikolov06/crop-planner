@@ -12,31 +12,30 @@ import Recap from './pages/Recap'
 import RotationRecap from './pages/RotationRecap'
 import SeedRecap from './pages/SeedRecap'
 import Archive from './pages/Archive'
+import { Archive as ArchiveIcon, BookOpen, FlaskConical, MapIcon, Repeat2, ShieldCheck, Sprout } from 'lucide-react'
+import { Sidebar, type NavEntry } from './Sidebar'
 // Картите (Leaflet, shpjs) се зареждат отделно, само при отваряне.
 const MapPage = lazy(() => import('./pages/MapPage'))
 const Geometries = lazy(() => import('./pages/Geometries'))
 
 type PageKey = 'rotation' | 'rotation-recap' | 'seeds' | 'seeds-offers' | 'seeds-recap' | 'fert' | 'fert-offers' | 'fert-recap' | 'prz' | 'prz-offers' | 'prz-recap' | 'map' | 'geometries' | 'nomenclatures' | 'archive'
 
-type NavItem = { key: PageKey; label: string }
-type NavEntry = { sepBefore?: boolean } & ({ key: PageKey; label: string } | { group: string; label: string; children: NavItem[] })
-
 // Менюто е на две нива: модул → екрани.
 // Модулите с покупки (семена, торове, ПРЗ) имат еднакво второ ниво: Планиране | Оферти | Рекапитулация.
-const planningModule = (group: string, label: string, plan: PageKey, offers: PageKey, recap: PageKey): NavEntry => ({
-  group, label, children: [{ key: plan, label: 'Планиране' }, { key: offers, label: 'Оферти' }, { key: recap, label: 'Рекапитулация' }],
+const planningModule = (group: string, label: string, icon: NavEntry['icon'], plan: PageKey, offers: PageKey, recap: PageKey): NavEntry => ({
+  group, label, icon, children: [{ key: plan, label: 'Планиране' }, { key: offers, label: 'Оферти' }, { key: recap, label: 'Рекапитулация' }],
 })
 const NAV: NavEntry[] = [
-  { group: 'rotation', label: 'Сеитбооборот', children: [{ key: 'rotation', label: 'Списък' }, { key: 'rotation-recap', label: 'Рекапитулация' }] },
-  planningModule('seeds', 'Планиране семена', 'seeds', 'seeds-offers', 'seeds-recap'),
-  planningModule('fert', 'Торове', 'fert', 'fert-offers', 'fert-recap'),
-  planningModule('prz', 'Растителна защита', 'prz', 'prz-offers', 'prz-recap'),
-  { group: 'map', label: 'Карта', children: [{ key: 'map', label: 'Карта' }, { key: 'geometries', label: 'Геометрии' }] },
-  { key: 'nomenclatures', label: 'Номенклатури', sepBefore: true },
-  { key: 'archive', label: 'Архив' },
+  { group: 'rotation', label: 'Сеитбооборот', icon: Repeat2, children: [{ key: 'rotation', label: 'Списък БЗС' }, { key: 'rotation-recap', label: 'Рекапитулация' }] },
+  planningModule('seeds', 'Планиране семена', Sprout, 'seeds', 'seeds-offers', 'seeds-recap'),
+  planningModule('fert', 'Торове', FlaskConical, 'fert', 'fert-offers', 'fert-recap'),
+  planningModule('prz', 'Растителна защита', ShieldCheck, 'prz', 'prz-offers', 'prz-recap'),
+  { group: 'map', label: 'Карта', icon: MapIcon, children: [{ key: 'map', label: 'Карта' }, { key: 'geometries', label: 'Геометрии' }] },
+  { key: 'nomenclatures', label: 'Номенклатури', icon: BookOpen, sepBefore: true },
+  { key: 'archive', label: 'Архив', icon: ArchiveIcon },
 ]
 
-const PAGES: PageKey[] = NAV.flatMap((n) => ('children' in n ? n.children.map((c) => c.key) : [n.key]))
+const PAGES = NAV.flatMap((n) => ('children' in n ? n.children.map((c) => c.key) : [n.key])) as PageKey[]
 
 function pageFromHash(): PageKey {
   // #/rotation?q=… — след „?“ са параметри на страницата (напр. търсене), не част от ключа
@@ -48,7 +47,6 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [ready, setReady] = useState(false)
   const [page, setPage] = useState<PageKey>(pageFromHash())
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   // Права на потребителя (app_user_role): null = зарежда се; [] = няма присвоени права
   const [roles, setRoles] = useState<string[] | null>(null)
   const [isSuper, setIsSuper] = useState(false)
@@ -136,57 +134,7 @@ export default function App() {
 
   return (
     <div className="shell">
-      <nav className="sidebar" aria-label="Основна навигация">
-        <div className="brand">Crop Planner</div>
-        {NAV.map((n) => {
-          if ('children' in n) {
-            const active = n.children.some((c) => c.key === page)
-            const open = openGroups[n.group] ?? active
-            return (
-              <div key={n.group} style={{ display: 'contents' }}>
-                {n.sepBefore && <div className="nav-sep" />}
-                <button
-                  className="nav-item nav-group"
-                  aria-expanded={open}
-                  data-active={active ? 'true' : undefined}
-                  onClick={() => setOpenGroups((g) => ({ ...g, [n.group]: !open }))}
-                >
-                  <span>{n.label}</span>
-                  <span className="nav-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
-                </button>
-                {open &&
-                  n.children.map((c) => (
-                    <button
-                      key={c.key}
-                      className="nav-item nav-sub"
-                      aria-current={page === c.key ? 'page' : undefined}
-                      onClick={() => go(c.key)}
-                    >
-                      {c.label}
-                    </button>
-                  ))}
-              </div>
-            )
-          }
-          return (
-            <div key={n.key} style={{ display: 'contents' }}>
-              {n.sepBefore && <div className="nav-sep" />}
-              <button
-                className="nav-item"
-                aria-current={page === n.key ? 'page' : undefined}
-                onClick={() => go(n.key)}
-              >
-                {n.label}
-              </button>
-            </div>
-          )
-        })}
-        <div className="nav-spacer" />
-        <div className="nav-user">{session.user.email}</div>
-        <button className="nav-item" onClick={() => supabase.auth.signOut()}>
-          Изход
-        </button>
-      </nav>
+      <Sidebar nav={NAV} page={page} go={(k) => go(k as PageKey)} userId={session.user.id} email={session.user.email} onSignOut={() => void supabase.auth.signOut()} />
       <main className="content">
         {page === 'rotation' && <Rotation />}
         {page === 'rotation-recap' && <RotationRecap />}
