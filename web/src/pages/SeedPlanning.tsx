@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { WideTableContainer } from '../lib/WideTable'
 import { supabase } from '../lib/supabase'
 import { fmtArea, fmtInt, cropColor, cropLabel } from '../lib/format'
 import { ColumnPicker, useHiddenCols } from '../lib/columns'
@@ -745,11 +746,11 @@ export default function SeedPlanning() {
       )}
 
       {tbl.bar}
-      <div className="card">
+      <WideTableContainer bottomGap={40}>
         <table className="grid">
           <thead>
             <tr>
-              <th style={{ width: 36 }}><input type="checkbox" aria-label="Избери всички показани" checked={allShownSelected} onChange={toggleAll} /></th>
+              <th><input type="checkbox" aria-label="Избери всички показани" checked={allShownSelected} onChange={toggleAll} /></th>
               <th>{tbl.head('name')}<ColumnPicker items={pickerItems} hidden={colPrefs.hidden} onToggle={colPrefs.toggle} onShowAll={colPrefs.showAll} /></th>
               {pickerItems.filter((i) => vis(i.key)).map((i) => (
                 <th key={i.key} className={NUM_COLS.has(i.key) ? 'num' : undefined} title={HEAD_TITLE[i.key]}>{tbl.head(i.key, HEAD_LABEL[i.key] ?? i.label, HEAD_TITLE[i.key])}</th>
@@ -761,7 +762,7 @@ export default function SeedPlanning() {
             {!loading && view.length === 0 && <tr><td colSpan={shownCols} className="empty">Няма БЗС по тези филтри.</td></tr>}
           </tbody>
         </table>
-      </div>
+      </WideTableContainer>
       <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
         Масата на 1000 семена, кълняемостта и нормата се променят с клик в клетката. <span className="own-val">Синьо с пунктир</span> = въведено за това БЗС (празно връща стойността от партидата/сорта).
         {' '}<span className="manual manual-bg">Синя норма</span> = ръчна; ↺ връща изчислената. Торби с 1 знак, тонове с 2 знака; заявката е от „С презастъпване“.

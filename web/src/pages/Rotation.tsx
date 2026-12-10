@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { WideTableContainer } from '../lib/WideTable'
 import { supabase } from '../lib/supabase'
 import { fmtArea, fmtDka, fmtInt, fmtRate, cropColor, cropLabel } from '../lib/format'
 import { downloadXlsx, type Cell } from '../lib/xlsx'
@@ -257,7 +258,7 @@ export default function Rotation() {
   return (
     <>
       <div className="page-head">
-        <h1>Сеитбооборот</h1>
+        <h1>Списък БЗС · сеитбооборот</h1>
         <span className="muted">{loading ? 'Зареждане…' : `Показани ${view.length} от ${rows.length} полета · ${fmtDka(total)} дка · правно осн. ${fmtDka(legalTotal.l)} · буфер ${fmtDka(legalTotal.b)} · без буфер ${fmtDka(legalTotal.w)} дка`}</span>
       </div>
 
@@ -312,7 +313,7 @@ export default function Rotation() {
       {modal?.kind === 'del' && <FieldDeleteModal fieldId={modal.id} fieldName={modal.name} onClose={() => setModal(null)} onDone={done} />}
 
       {tbl.bar}
-      <div className="card">
+      <WideTableContainer>
         <table className="grid rot">
           <thead>
             <tr>
@@ -422,7 +423,7 @@ export default function Rotation() {
             )}
           </tbody>
         </table>
-      </div>
+      </WideTableContainer>
       {ie.confirmNode}
       {sa.confirmNode}
     </>
