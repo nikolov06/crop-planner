@@ -1,7 +1,7 @@
 // Формулите за семена (сверени с Excel сеитбооборота) и рекапитулацията. Пускане: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { calcRow, effectiveOverage, overageMark, totalSeeds, kgPerDa, seedCost, round1, type Crop, type WorkFieldOverage } from './seedcalc.ts'
+import { calcRow, effectiveOverage, overageDiff, overageMark, totalSeeds, kgPerDa, seedCost, round1, type Crop, type WorkFieldOverage } from './seedcalc.ts'
 import { buildSeedRecap, cropTotals, orderLines, type RecapInput } from './seedrecap.ts'
 
 const crop = (o: Partial<Crop>): Crop => ({
@@ -255,4 +255,37 @@ test('презастъпване: маркер Р / П / К и tooltip', () => {
   assert.deepEqual(overageMark(effectiveOverage(SUN, null, WF_BOTH)), { letter: 'П', title: 'От обработваемо поле Topchalyka 1 i 2 – редови (2,5 %)' })
   assert.deepEqual(overageMark(effectiveOverage(RAPE, null, WF_BOTH)), { letter: 'П', title: 'От обработваемо поле Topchalyka 1 i 2 – слети (4,25 %)' })
   assert.deepEqual(overageMark(effectiveOverage(CORN, null, WF_SOLID)), { letter: 'К', title: 'Default на културата (1,5 %)' })
+})
+
+// ---------- Режим на преразхода за сезона: „По поле“ / „По култура“ ----------
+test('режим „По култура“: процентите на полето се игнорират; ръчният печели и в двата режима', () => {
+  assert.deepEqual(effectiveOverage(WHEAT, null, WF_BOTH, 'crop'), { pct: 3, source: 'crop', workField: 'Topchalyka 1 i 2', kind: 'solid' })
+  assert.equal(effectiveOverage(SUN, null, WF_BOTH, 'crop').pct, 1.5)
+  assert.equal(effectiveOverage(WHEAT, null, WF_BOTH, 'work_field').pct, 4.25)
+  for (const m of ['work_field', 'crop'] as const) {
+    assert.deepEqual(effectiveOverage(WHEAT, 7, WF_BOTH, m), { pct: 7, source: 'manual', workField: 'Topchalyka 1 i 2', kind: 'solid' })
+    assert.equal(effectiveOverage(SUN, 0, WF_BOTH, m).source, 'manual')
+  }
+  // без поле или без % – двата режима дават едно и също
+  assert.deepEqual(effectiveOverage(BARLEY, null, null, 'crop'), effectiveOverage(BARLEY, null, null, 'work_field'))
+  assert.deepEqual(effectiveOverage(CORN, null, WF_SOLID, 'crop'), effectiveOverage(CORN, null, WF_SOLID, 'work_field'))
+})
+
+test('режим: calcRow по култура = както без поле; маркерът е К', () => {
+  const inp = { area_da: 100, target_rate: 500, overage_pct: null, tkw_g: 42.5, germination_pct: 95 }
+  const byCrop = calcRow(WHEAT, inp, undefined, undefined, WF_BOTH, 'crop')
+  const noField = calcRow(WHEAT, inp, undefined, undefined, null)
+  assert.deepEqual(byCrop.t, noField.t); assert.equal(byCrop.overagePct, 3)
+  assert.equal(overageMark(byCrop.overage).letter, 'К')
+})
+
+test('разлика „поле − култура“: т с 2 знака / торби с 1 знак; 0 при ръчен %; null без данни', () => {
+  // пшеница 2,2 т: по поле × 1,0425 = 2,29 т; по култура × 1,03 = 2,27 т → +0,02
+  const d = overageDiff(WHEAT, { area_da: 100, target_rate: 500, overage_pct: null, tkw_g: 42.5, germination_pct: 95 }, undefined, undefined, WF_BOTH)
+  assert.deepEqual(d, { unit: 't', value: 0.02 })
+  // слънчоглед 14 торби: 14,35 → 14,4 (поле 2,5 %) и 14,21 → 14,2 (култура 1,5 %) → +0,2
+  assert.deepEqual(overageDiff(SUN, { area_da: 300, target_rate: 7000, overage_pct: null }, undefined, undefined, WF_BOTH), { unit: 'packs', value: 0.2 })
+  assert.deepEqual(overageDiff(SUN, { area_da: 300, target_rate: 7000, overage_pct: 4 }, undefined, undefined, WF_BOTH), { unit: 'packs', value: 0 })
+  assert.deepEqual(overageDiff(SUN, { area_da: 300, target_rate: 7000, overage_pct: null }, undefined, undefined, null), { unit: 'packs', value: 0 })
+  assert.equal(overageDiff(WHEAT, { area_da: 100, target_rate: 500, overage_pct: null }, undefined, undefined, WF_BOTH).value, null)
 })

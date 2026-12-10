@@ -10,7 +10,9 @@
 //   торби = сем./дка × дка ÷ семена в торба. Нужна е само кълняемостта; МХЗ – само за кг/дка (2 знака, информативно).
 // Редови (слънчоглед, царевица, сорго): торби = сем./дка × площ ÷ семена в торба (× презастъпване).
 // МХЗ и кълняемост: БЗС → партида → сорт.
-// Презастъпване: ръчен на реда → обработваемо поле (слети/редови според културата) → културата → 0 (effectiveOverage).
+// Презастъпване според режима на сезона (OverageMode, season_org_setting.overage_mode):
+//   'work_field' („По поле“): ръчен на реда → обработваемо поле (слети/редови според културата) → културата → 0;
+//   'crop' („По култура“, по подразбиране): ръчен на реда → културата → 0 (процентите на полетата се игнорират).
 
 export type Crop = {
   crop_id: string
@@ -53,16 +55,20 @@ export type Source = 'bzs' | 'batch' | 'variety' | null
 export type WorkFieldOverage = { name: string; solid: number | null; row: number | null }
 export type OverageSource = 'manual' | 'work_field' | 'crop'
 export type Overage = { pct: number; source: OverageSource; workField: string | null; kind: 'solid' | 'row' | null }
+/** режим на преразхода за сезона: „По поле“ | „По култура“ */
+export type OverageMode = 'work_field' | 'crop'
+export const OVERAGE_MODE_LABEL: Record<OverageMode, string> = { work_field: 'По поле', crop: 'По култура' }
 
 /**
  * Ефективно презастъпване, % – същият приоритет като v_seed_calc:
- * 1. ръчен на реда; 2. на обработваемото поле според типа на културата (слети / редови);
+ * 1. ръчен на реда; 2. (само в режим „По поле“) на обработваемото поле според типа на културата (слети / редови);
  * 3. default на културата; иначе 0. Празна колона на полето или БЗС без поле → културата.
+ * Без режим – „По поле“ (поведението отпреди настройката за сезона).
  */
-export function effectiveOverage(crop: Pick<Crop, 'seeding_method' | 'seed_overage_pct'>, manual: number | null | undefined, wf?: WorkFieldOverage | null): Overage {
+export function effectiveOverage(crop: Pick<Crop, 'seeding_method' | 'seed_overage_pct'>, manual: number | null | undefined, wf?: WorkFieldOverage | null, mode: OverageMode = 'work_field'): Overage {
   const kind = crop.seeding_method
   if (manual != null) return { pct: Number(manual), source: 'manual', workField: wf?.name ?? null, kind }
-  const w = !wf || !kind ? null : kind === 'solid' ? wf.solid : wf.row
+  const w = mode !== 'work_field' || !wf || !kind ? null : kind === 'solid' ? wf.solid : wf.row
   if (w != null) return { pct: Number(w), source: 'work_field', workField: wf?.name ?? null, kind }
   return { pct: Number(crop.seed_overage_pct ?? 0), source: 'crop', workField: wf?.name ?? null, kind }
 }
@@ -114,8 +120,8 @@ export const totalSeeds = (germSeedsM2: number, germPct: number) => Math.ceil(cl
 export const kgPerDa = (seedsM2: number, tkw: number, step = 1) =>
   Number((Math.round(clean((seedsM2 * tkw) / 1000 / step)) * step).toFixed(6))
 
-export function calcRow(crop: Crop, ps: SeedInput, b: Batch | undefined, v?: Variety, wf?: WorkFieldOverage | null): Calc {
-  const overage = effectiveOverage(crop, ps.overage_pct, wf)
+export function calcRow(crop: Crop, ps: SeedInput, b: Batch | undefined, v?: Variety, wf?: WorkFieldOverage | null, mode: OverageMode = 'work_field'): Calc {
+  const overage = effectiveOverage(crop, ps.overage_pct, wf, mode)
   const ov = overage.pct
   const k = 1 + ov / 100
   const spp = b?.seeds_per_pack ?? v?.seeds_per_pack ?? crop.default_seeds_per_pack
@@ -171,4 +177,17 @@ export function seedCost(qty: number | null, qtyUnit: QtyUnit, p: SeedPrice | un
   if (p.unit === 't') return { value: qty * p.price, mismatch: false }
   if (p.unit === 'kg') return { value: qty * 1000 * p.price, mismatch: false }
   return { value: null, mismatch: true }
+}
+
+/**
+ * Разлика „поле − култура“ в количеството с презастъпване (т с 2 знака или торби с 1 знак – както в екрана):
+ * колко повече (+) или по-малко (−) би било в режим „По поле“ спрямо „По култура“. null – липсват данни.
+ * При ръчен % на реда разликата е 0 (ръчният печели и в двата режима).
+ */
+export function overageDiff(crop: Crop, ps: SeedInput, b: Batch | undefined, v: Variety | undefined, wf: WorkFieldOverage | null | undefined): { unit: QtyUnit; value: number | null } {
+  const unit: QtyUnit = crop.order_unit === 'packs' ? 'packs' : 't'
+  const r = unit === 'packs' ? round1 : round2
+  const q = (m: OverageMode) => { const c = calcRow(crop, ps, b, v, wf, m); return unit === 'packs' ? c.packs : c.t }
+  const a = q('work_field'), c = q('crop')
+  return { unit, value: a == null || c == null ? null : round2(r(a) - r(c)) }
 }
