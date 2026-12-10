@@ -1,7 +1,7 @@
 // Торове → Рекапитулация „По култури и етапи“. Пускане: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPivot, cellValue, colKey, eurPerDa, fertCost, fmtEur, fmtPerDa, fmtQty, type FertLine, type Stage } from './fertpivot.ts'
+import { GROUPINGS, buildPivot, cellValue, colKey, eurPerDa, fertCost, fmtEur, fmtPerDa, fmtQty, parseGrouping, type FertLine, type PivotRow, type Stage } from './fertpivot.ts'
 
 const STAGES: Stage[] = [
   { id: 1, name: 'Предсеитбено', order: 1 }, { id: 2, name: 'Основно', order: 2 }, { id: 3, name: 'Вегетационно 1', order: 3 },
@@ -23,7 +23,7 @@ test('pivot: етапите по реда от номенклатурата, с�
   const pv = buildPivot(lines, STAGES, (id) => area[id])
   assert.deepEqual(pv.groups.map((g) => g.stage.name), ['Основно', 'Вегетационно 1', 'Листно'])
   assert.deepEqual(pv.cols.map((c) => c.product), ['АМФОС', 'АМОНИЕВА СЕЛИТРА', 'ЛИСТЕН'])
-  assert.deepEqual(pv.rows.map((r) => r.crop), ['ПШЕНИЦА', 'СЛЪНЧОГЛЕД'])
+  assert.deepEqual(pv.rows.map((r) => r.key), ['ПШЕНИЦА', 'СЛЪНЧОГЛЕД'])
   const w = pv.rows[0]
   assert.equal(w.area, 175)             // p1 (120) + p2 (55), p1 веднъж въпреки двата реда
   assert.equal(w.plantings, 2)
@@ -82,4 +82,66 @@ test('формат: т с 1 знак, л с 0, десетична запетая
   assert.equal(fmtEur(5), '5,00')
   assert.equal(fmtPerDa(0.315, true), '0,32')
   assert.equal(fmtPerDa(23.45, false), '23,5')
+})
+
+// две бази × три култури, едно БЗС с два реда, един ред без цена, един течен продукт
+const MIX: FertLine[] = [
+  L({ plantingId: 'a1', base: 'Сливо поле', crop: 'ПШЕНИЦА', treated: 100, qtyT: 1.5, qtyKg: 1500, qtyNative: 1500, cost: 600 }),
+  L({ plantingId: 'a1', base: 'Сливо поле', crop: 'ПШЕНИЦА', stageId: 3, productId: 'an', product: 'АМОНИЕВА СЕЛИТРА', treated: 100, qtyT: 2, qtyKg: 2000, qtyNative: 2000, cost: 800 }),
+  L({ plantingId: 'a2', base: 'Сливо поле', crop: 'РАПИЦА', treated: 50, qtyT: 0.75, qtyKg: 750, qtyNative: 750, cost: null }),
+  L({ plantingId: 'b1', base: 'Ряхово', crop: 'ПШЕНИЦА', treated: 80, qtyT: 1.2, qtyKg: 1200, qtyNative: 1200, cost: 480 }),
+  L({ plantingId: 'b2', base: 'Ряхово', crop: 'СЛЪНЧОГЛЕД', stageId: 6, productId: 'fol', product: 'ЛИСТЕН', liquid: true, treated: 90, qtyT: 0.03, qtyKg: 30, qtyNative: 27, cost: 175.5 }),
+]
+const AREA: Record<string, number> = { a1: 110, a2: 52, b1: 81, b2: 90 }
+const sum = (rows: PivotRow[], f: (r: PivotRow) => number) => rows.reduce((a, r) => a + f(r), 0)
+const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`)
+
+test('групиране База → Култура: сумата на базата = сборът на културите ѝ (площ, т, л, EUR, липсващи цени, клетки)', () => {
+  const pv = buildPivot(MIX, STAGES, (id) => AREA[id], 'base-crop')
+  assert.deepEqual(pv.rows.map((r) => r.key), ['Ряхово', 'Сливо поле'])
+  const sl = pv.rows[1]
+  assert.deepEqual(sl.children!.map((r) => r.key), ['ПШЕНИЦА', 'РАПИЦА'])
+  for (const g of pv.rows) {
+    const ch = g.children!
+    near(g.area, sum(ch, (r) => r.area))
+    near(g.t, sum(ch, (r) => r.t))
+    near(g.l, sum(ch, (r) => r.l))
+    near(g.cost, sum(ch, (r) => r.cost))
+    assert.equal(g.missing, sum(ch, (r) => r.missing))
+    assert.equal(g.plantings, sum(ch, (r) => r.plantings))
+    for (const [k, c] of g.cells) near(c.qty, sum(ch, (r) => r.cells.get(k)?.qty ?? 0))
+  }
+  assert.equal(sl.area, 162)            // a1 веднъж (два реда) + a2
+  assert.equal(sl.missing, 1)           // липсващата цена на рапицата – и в сумата на базата
+  assert.equal(sl.children![1].missing, 1)
+})
+
+test('Култура → База: обратното влагане; Култура / База – едно ниво без деца', () => {
+  const pv = buildPivot(MIX, STAGES, (id) => AREA[id], 'crop-base')
+  const wheat = pv.rows.find((r) => r.key === 'ПШЕНИЦА')!
+  assert.deepEqual(wheat.children!.map((r) => r.key), ['Ряхово', 'Сливо поле'])
+  near(wheat.t, sum(wheat.children!, (r) => r.t))
+  assert.equal(buildPivot(MIX, STAGES, (id) => AREA[id], 'crop').rows[0].children, undefined)
+  assert.deepEqual(buildPivot(MIX, STAGES, (id) => AREA[id], 'base').rows.map((r) => r.key), ['Ряхово', 'Сливо поле'])
+})
+
+test('общото е еднакво във всички групирания и = сборът на редовете от първото ниво', () => {
+  const ref = buildPivot(MIX, STAGES, (id) => AREA[id], 'crop').total
+  for (const g of GROUPINGS) {
+    const pv = buildPivot(MIX, STAGES, (id) => AREA[id], g.key)
+    for (const f of ['area', 't', 'l', 'cost', 'missing', 'plantings'] as const) {
+      near(pv.total[f], ref[f])
+      near(sum(pv.rows, (r) => r[f]), ref[f])
+    }
+    for (const [k, c] of ref.cells) near(pv.total.cells.get(k)!.qty, c.qty)
+  }
+  assert.equal(ref.area, 333)
+  near(ref.cost, 2055.5)
+  assert.equal(ref.missing, 1)
+})
+
+test('групиране от localStorage: непознато → „Култура“', () => {
+  assert.equal(parseGrouping('base-crop'), 'base-crop')
+  assert.equal(parseGrouping(null), 'crop')
+  assert.equal(parseGrouping('x'), 'crop')
 })

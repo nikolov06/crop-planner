@@ -22,3 +22,14 @@ test('xlsx: два заглавни реда, обединени клетки, �
   assert.match(xml, /<c r="C2" s="1" t="inlineStr"><is><t xml:space="preserve">АМФОС \(т\)<\/t>/)   // и вторият ред е заглавен
   assert.match(xml, /<c r="C3"><v>2.5<\/v><\/c>/)                     // числото – като число
 })
+
+test('xlsx: групиране на редовете (outline), сумата над детайлите', () => {
+  const xml = new TextDecoder().decode(buildXlsxBook([{ name: 'Г', headers: ['Група', 'т'], rows: [['Сливо поле', 3], ['  Пшеница', 2], ['  Рапица', 1], ['Общо', 3]], rowLevels: [0, 1, 1, 0] }]))
+  assert.match(xml, /<sheetPr><outlinePr summaryBelow="0"\/><\/sheetPr><sheetViews>/)
+  assert.match(xml, /<\/sheetViews><sheetFormatPr defaultRowHeight="15" outlineLevelRow="1"\/><cols>/)
+  assert.match(xml, /<row r="2">/)
+  assert.match(xml, /<row r="3" outlineLevel="1">/)
+  assert.match(xml, /<row r="5">/)
+  const plain = new TextDecoder().decode(buildXlsxBook([{ name: 'Б', headers: ['А'], rows: [[1]] }]))
+  assert.doesNotMatch(plain, /outline/)
+})

@@ -576,3 +576,16 @@ table.grid td.wrap { white-space: normal; min-width: 220px; max-width: 380px; }
 .pv-mode button { padding: 0 12px; }
 @media (max-width: 1299.98px) { .pv-filt { min-height: 40px; } }
 @media (hover: none) and (pointer: coarse) { .pv-filt .th-funnel::after { content: ''; position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); } }
+/* групиране на две нива: ред на първото ниво = междинна сума (удебелен, оцветен), второто – с отстъп */
+.wt-scroll table.grid.pv tr.pv-grp td { background: #e6eee8; font-weight: 700; border-top: 1px solid var(--border); }
+.wt-scroll table.grid.pv tr.pv-grp:hover td { background: #dce8e0; }
+.wt .wt-scroll table.grid.pv tr.pv-sub td:first-child { padding-left: 36px; }
+.wt-scroll table.grid.pv tr.pv-sub td:first-child .crop-main { font-weight: 500; }
+.pv-tw { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border-radius: 4px; }
+.pv-tw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pv-chev { flex: none; transition: transform 0.15s ease; color: var(--ink-muted); }
+.pv-tw[aria-expanded='true'] .pv-chev { transform: rotate(90deg); }
+.pv-expand { display: inline-flex; gap: 6px; }
+@media (prefers-reduced-motion: reduce) { .pv-chev { transition: none; } }
+@media (hover: none) and (pointer: coarse) { .pv-tw { position: relative; } .pv-tw::after { content: ''; position: absolute; left: -6px; top: 50%; width: 40px; height: 40px; transform: translateY(-50%); } }
+.toolbar .pv-group select.input { max-width: none; }

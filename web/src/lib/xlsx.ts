@@ -41,7 +41,11 @@ export function colName(i: number): string {
 }
 
 /** допълнения към листа: горни заглавни редове (над `headers`), обединени клетки („A1:A2“), заковани колони вляво */
-export type SheetOpts = { headRows?: Cell[][]; merges?: string[]; freezeCols?: number }
+export type SheetOpts = {
+  headRows?: Cell[][]; merges?: string[]; freezeCols?: number
+  /** ниво на групиране (outline) за всеки ред от `rows` (0 = без); сумата е над детайлите (summaryBelow = 0) */
+  rowLevels?: number[]
+}
 
 function sheetXml(headers: string[], rows: Cell[][], opts: SheetOpts = {}): string {
   const top = opts.headRows ?? []
@@ -58,7 +62,10 @@ function sheetXml(headers: string[], rows: Cell[][], opts: SheetOpts = {}): stri
   }
   const all: Cell[][] = [...top, headers, ...rows]
   const body = all
-    .map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c, r < hc)).join('')}</row>`)
+    .map((row, r) => {
+      const lvl = r >= hc ? opts.rowLevels?.[r - hc] ?? 0 : 0
+      return `<row r="${r + 1}"${lvl > 0 ? ` outlineLevel="${Math.min(7, lvl)}"` : ''}>${row.map((v, c) => cell(v, r, c, r < hc)).join('')}</row>`
+    })
     .join('')
   const widths = headers
     .map((h, c) => {
@@ -71,11 +78,14 @@ function sheetXml(headers: string[], rows: Cell[][], opts: SheetOpts = {}): stri
   const pane = fc > 0
     ? `<pane xSplit="${fc}" ySplit="${hc}" topLeftCell="${colName(fc)}${hc + 1}" activePane="bottomRight" state="frozen"/>`
     : `<pane ySplit="${hc}" topLeftCell="A${hc + 1}" activePane="bottomLeft" state="frozen"/>`
+  const maxLvl = Math.min(7, Math.max(0, ...(opts.rowLevels ?? [0])))
   const merges = opts.merges?.length ? `<mergeCells count="${opts.merges.length}">${opts.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    (maxLvl > 0 ? '<sheetPr><outlinePr summaryBelow="0"/></sheetPr>' : '') +
     `<sheetViews><sheetView workbookViewId="0">${pane}</sheetView></sheetViews>` +
+    (maxLvl > 0 ? `<sheetFormatPr defaultRowHeight="15" outlineLevelRow="${maxLvl}"/>` : '') +
     `<cols>${widths}</cols><sheetData>${body}</sheetData>` +
     `<autoFilter ref="A${hc}:${colName(Math.max(headers.length - 1, 0))}${all.length}"/>` +
     merges +

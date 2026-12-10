@@ -1,8 +1,8 @@
-// Торове → Рекапитулация „По култури и етапи“: култури × (етап → продукт), накрая „Общо“ (т, л, EUR, EUR/дка).
+// Торове → Рекапитулация „По култури и етапи“: култури (или бази / две нива) × (етап → продукт), накрая „Общо“ (т, л, EUR, EUR/дка).
 // Данни без нов изглед: v_fert_cost (количества по ред от плана), v_planting_context (засята площ),
 // fertilization_stage (ред на етапите), v_product_price_effective с is_preferred (само избраната оферта).
 // Логиката е в lib/fertpivot.ts (тестове в fertpivot.test.ts).
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { WideTableContainer } from '../lib/WideTable'
 import { DensityToggle } from '../lib/density'
 import { supabase } from '../lib/supabase'
@@ -11,10 +11,10 @@ import { bold, colName, downloadXlsxBook, red, type Cell, type Plain } from '../
 import { useTable } from '../lib/tablehead'
 import type { ColDef } from '../lib/tablefilter'
 import {
-  buildPivot, cellValue, eurPerDa, fertCost, fmtEur, fmtPerDa, fmtQty, round,
-  type FertLine, type Mode, type PivotCell, type PivotCol, type PivotRow, type SelPrice, type Stage,
+  GROUPINGS, buildPivot, cellValue, dimsOf, eurPerDa, fertCost, fmtEur, fmtPerDa, fmtQty, parseGrouping, round,
+  type Dim, type FertLine, type Grouping, type Mode, type PivotCell, type PivotCol, type PivotRow, type SelPrice, type Stage,
 } from '../lib/fertpivot'
-import { FileSpreadsheet } from 'lucide-react'
+import { ChevronRight, FileSpreadsheet } from 'lucide-react'
 
 type Season = { season_id: number; label: string; is_current: boolean }
 const PAGE = 1000
@@ -22,6 +22,10 @@ const MODES: { key: Mode; label: string }[] = [
   { key: 'qty', label: 'Количество' }, { key: 'eur', label: 'EUR' }, { key: 'perda', label: 'кг или л на дка' },
 ]
 const MODE_KEY = 'cp.fertPivot.mode'
+const GROUP_KEY = 'cp.fertPivot.group'
+const DIM_LABEL: Record<Dim, string> = { crop: 'Култура', base: 'Стопанска база' }
+const NO_BASE = '(без база)'
+const dimText = (d: Dim, v: string) => (d === 'crop' ? cropLabel(v) : v || NO_BASE)
 
 async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
   const all: T[] = []
@@ -40,6 +44,7 @@ const COLS: ColDef<FertLine>[] = [
   { key: 'company', label: 'Фирма', kind: 'text', get: (r) => r.company || null },
   { key: 'base', label: 'Стопанска база', kind: 'text', get: (r) => r.base || null },
 ]
+
 const unitOf = (c: PivotCol, mode: Mode) => (mode === 'eur' ? 'EUR' : mode === 'perda' ? (c.liquid ? 'л/дка' : 'кг/дка') : c.liquid ? 'л' : 'т')
 
 export default function FertRecapPivot({ tabs }: { tabs: ReactNode }) {
@@ -55,6 +60,10 @@ export default function FertRecapPivot({ tabs }: { tabs: ReactNode }) {
     try { const v = localStorage.getItem(MODE_KEY); return v === 'eur' || v === 'perda' ? v : 'qty' } catch { return 'qty' }
   })
   const setMode = (m: Mode) => { setModeState(m); try { localStorage.setItem(MODE_KEY, m) } catch { /* само за сесията */ } }
+  const [grouping, setGroupingState] = useState<Grouping>(() => { try { return parseGrouping(localStorage.getItem(GROUP_KEY)) } catch { return 'crop' } })
+  const setGrouping = (g: Grouping) => { setGroupingState(g); setClosed(new Set()); try { localStorage.setItem(GROUP_KEY, g) } catch { /* само за сесията */ } }
+  // свитите групи от първото ниво (по подразбиране всички са разгънати)
+  const [closed, setClosed] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     let off = false
@@ -109,9 +118,13 @@ export default function FertRecapPivot({ tabs }: { tabs: ReactNode }) {
   }, [seasonId])
 
   const tbl = useTable('recap.fert.pivot', COLS, lines)
-  const sortDesc = tbl.state.sort?.key === 'crop' && tbl.state.sort.dir === 'desc'
-  const pv = useMemo(() => buildPivot(tbl.view, stages, (id) => areas.get(id),
-    (a, b) => (sortDesc ? -1 : 1) * cropLabel(a).localeCompare(cropLabel(b), 'bg')), [tbl.view, stages, areas, sortDesc])
+  const [d1, d2] = dimsOf(grouping)
+  // клик върху заглавието на първата колона подрежда групите от първото ниво
+  const sortDesc = tbl.state.sort?.key === d1 && tbl.state.sort.dir === 'desc'
+  const pv = useMemo(() => buildPivot(tbl.view, stages, (id) => areas.get(id), grouping,
+    (d, a, b) => (d === d1 && sortDesc ? -1 : 1) * dimText(d, a).localeCompare(dimText(d, b), 'bg')), [tbl.view, stages, areas, grouping, d1, sortDesc])
+  const toggle = (k: string) => setClosed((c) => { const n = new Set(c); if (n.has(k)) n.delete(k); else n.add(k); return n })
+  const otherDims = (['company', 'base', 'crop'] as const).filter((k) => k !== d1)
   const seasonLabel = seasons.find((s) => s.season_id === seasonId)?.label ?? ''
   const nCols = 2 + pv.cols.length + 4
 
@@ -140,9 +153,30 @@ export default function FertRecapPivot({ tabs }: { tabs: ReactNode }) {
     )
   }
 
+  const label = (d: Dim, v: string) => d === 'crop'
+    ? <span className="crop crop-main"><span className="dot" style={{ background: cropColor(v) }} />{cropLabel(v)}</span>
+    : <span className={v ? undefined : 'empty'}>{v || NO_BASE}</span>
+  const rowNode = (r: PivotRow, d: Dim, kind: 'one' | 'grp' | 'sub', exp?: { open: boolean; onToggle: () => void }) => (
+    <tr className={kind === 'grp' ? 'pv-grp' : kind === 'sub' ? 'pv-sub' : undefined} onClick={exp?.onToggle} style={exp ? { cursor: 'pointer' } : undefined}>
+      <td title={dimText(d, r.key)}>
+        {exp ? (
+          <button type="button" className="pv-tw" aria-expanded={exp.open} aria-label={`${exp.open ? 'Свий' : 'Разгъни'} ${dimText(d, r.key)}`} onClick={(e) => { e.stopPropagation(); exp.onToggle() }}>
+            <ChevronRight size={14} aria-hidden="true" className="pv-chev" />{label(d, r.key)}
+          </button>
+        ) : label(d, r.key)}
+      </td>
+      <td className="num">{fmtDka(r.area)}</td>
+      {pv.cols.map((c, i) => (
+        <td key={c.key} className={`num${i === 0 || pv.cols[i - 1].stageId !== c.stageId ? ' pv-first' : ''}`}>{cellNode(r.cells.get(c.key), c)}</td>
+      ))}
+      {totalCells(r)}
+    </tr>
+  )
+
   function exportXlsx() {
     const modeText = MODES.find((m) => m.key === mode)?.label ?? ''
-    const top: Cell[] = ['Култура', 'Площ, дка']
+    const groupLabel = GROUPINGS.find((g) => g.key === grouping)?.label ?? 'Култура'
+    const top: Cell[] = [groupLabel, 'Площ, дка']
     const head: string[] = ['', '']
     const merges = ['A1:A2', 'B1:B2']
     let c = 2
@@ -155,9 +189,10 @@ export default function FertRecapPivot({ tabs }: { tabs: ReactNode }) {
     top.push('Общо', '', '', '')
     merges.push(`${colName(c)}1:${colName(c + 3)}1`)
     head.push('т', 'л', 'EUR', 'EUR/дка')
-    const line = (r: PivotRow, isTotal: boolean): Cell[] => {
+    // isTotal – „Общо“ и междинните суми (удебелени); label – с отстъп за второто ниво
+    const line = (r: PivotRow, isTotal: boolean, label: string): Cell[] => {
       const wrap = (v: Cell): Cell => (isTotal && (v == null || typeof v !== 'object') ? bold(v as Plain) : v)
-      const vals: Cell[] = [isTotal ? (tbl.active ? 'Общо (филтрирано)' : 'Общо') : cropLabel(r.crop), round(r.area, 2)]
+      const vals: Cell[] = [label, round(r.area, 2)]
       for (const col of pv.cols) {
         const cell = r.cells.get(col.key)
         const v = cellValue(cell, col.liquid, mode)
@@ -167,9 +202,14 @@ export default function FertRecapPivot({ tabs }: { tabs: ReactNode }) {
         r.cost === 0 && r.missing > 0 ? red('без цена') : round(r.cost, 2), eurPerDa(r))
       return vals.map(wrap)
     }
-    const rows = [...pv.rows.map((r) => line(r, false)), line(pv.total, true)]
-    downloadXlsxBook(`Рекапитулация_торове_култури_етапи_${seasonLabel.replace('/', '-')}.xlsx`, [{
-      name: `Култури и етапи (${modeText})`, headRows: [top], headers: head, rows, merges, freezeCols: 2,
+    const rows: Cell[][] = [], levels: number[] = []
+    for (const r of pv.rows) {
+      rows.push(line(r, !!d2, dimText(d1, r.key))); levels.push(0)
+      if (d2) for (const ch of r.children ?? []) { rows.push(line(ch, false, `    ${dimText(d2, ch.key)}`)); levels.push(1) }
+    }
+    rows.push(line(pv.total, true, tbl.active ? 'Общо (филтрирано)' : 'Общо')); levels.push(0)
+    downloadXlsxBook(`Рекапитулация_торове_${groupLabel.replace(/ → /g, '-')}_етапи_${seasonLabel.replace('/', '-')}.xlsx`, [{
+      name: `${groupLabel} (${modeText})`, headRows: [top], headers: head, rows, merges, freezeCols: 2, ...(d2 ? { rowLevels: levels } : {}),
     }])
   }
 
@@ -178,7 +218,7 @@ export default function FertRecapPivot({ tabs }: { tabs: ReactNode }) {
     <>
       <div className="page-head">
         <h1>Рекапитулация · торове</h1>
-        <span className="muted page-sum">{loading ? 'Зареждане…' : `сезон ${seasonLabel} · ${pv.rows.length} култури · ${fmtDka(pv.total.area)} дка с план · ${pv.cols.length} продукта в ${pv.groups.length} етапа`}</span>
+        <span className="muted page-sum">{loading ? 'Зареждане…' : `сезон ${seasonLabel} · ${pv.rows.length} ${d1 === 'crop' ? (pv.rows.length === 1 ? 'култура' : 'култури') : (pv.rows.length === 1 ? 'база' : 'бази')} · ${fmtDka(pv.total.area)} дка с план · ${pv.cols.length} продукта в ${pv.groups.length} етапа`}</span>
       </div>
       {tabs}
       {error && <div className="banner err" role="alert">Грешка при зареждане: {error}</div>}
@@ -194,8 +234,19 @@ export default function FertRecapPivot({ tabs }: { tabs: ReactNode }) {
             {seasons.map((s) => <option key={s.season_id} value={s.season_id}>{s.label}{s.is_current ? ' (текущ)' : ''}</option>)}
           </select>
         </label>
-        <span className="pv-filt" title="Филтър по фирма">{tbl.head('company')}</span>
-        <span className="pv-filt" title="Филтър по стопанска база">{tbl.head('base')}</span>
+        <label className="field pv-group"><span className="field-lbl">Групиране</span>
+          <select className="input" aria-label="Групиране" value={grouping} onChange={(e) => setGrouping(e.target.value as Grouping)}>
+            {GROUPINGS.map((g) => <option key={g.key} value={g.key}>Групиране: {g.label}</option>)}
+          </select>
+        </label>
+        {d2 && (
+          <span className="pv-expand">
+            <button type="button" className="btn outline" onClick={() => setClosed(new Set())} disabled={closed.size === 0}>Разгъни всички</button>
+            <button type="button" className="btn outline" onClick={() => setClosed(new Set(pv.rows.map((r) => r.key)))} disabled={closed.size >= pv.rows.length}>Свий всички</button>
+          </span>
+        )}
+        {/* филтрите, които не са в заглавието на първата колона */}
+        {otherDims.map((k) => <span key={k} className="pv-filt">{tbl.head(k)}</span>)}
         {tbl.clearBtn}
         <span className="density pv-mode" role="group" aria-label="Стойност в клетките">
           {MODES.map((m) => <button key={m.key} type="button" className={mode === m.key ? 'on' : undefined} aria-pressed={mode === m.key} onClick={() => setMode(m.key)}>{m.label}</button>)}
@@ -216,7 +267,7 @@ export default function FertRecapPivot({ tabs }: { tabs: ReactNode }) {
               <th colSpan={4} className="th-group pv-stage pv-tot-first">Общо</th>
             </tr>
             <tr className="pv-h2">
-              <th>{tbl.head('crop')}</th>
+              <th>{tbl.head(d1, d2 ? `${DIM_LABEL[d1]} → ${DIM_LABEL[d2]}` : DIM_LABEL[d1])}</th>
               <th className="num" title="Засятата площ на БЗС с план за торене">Площ, дка</th>
               {pv.cols.map((c, i) => (
                 <th key={c.key} className={`num${i === 0 || pv.cols[i - 1].stageId !== c.stageId ? ' pv-first' : ''}`} title={`${c.product} – ${unitOf(c, mode)}`}>
@@ -227,16 +278,15 @@ export default function FertRecapPivot({ tabs }: { tabs: ReactNode }) {
             </tr>
           </thead>
           <tbody>
-            {pv.rows.map((r) => (
-              <tr key={r.crop}>
-                <td><span className="crop crop-main"><span className="dot" style={{ background: cropColor(r.crop) }} />{cropLabel(r.crop)}</span></td>
-                <td className="num">{fmtDka(r.area)}</td>
-                {pv.cols.map((c, i) => (
-                  <td key={c.key} className={`num${i === 0 || pv.cols[i - 1].stageId !== c.stageId ? ' pv-first' : ''}`}>{cellNode(r.cells.get(c.key), c)}</td>
-                ))}
-                {totalCells(r)}
-              </tr>
-            ))}
+            {pv.rows.map((r) => {
+              const open = !closed.has(r.key)
+              return (
+                <Fragment key={r.key}>
+                  {rowNode(r, d1, d2 ? 'grp' : 'one', d2 ? { open, onToggle: () => toggle(r.key) } : undefined)}
+                  {d2 && open && (r.children ?? []).map((ch) => <Fragment key={ch.key}>{rowNode(ch, d2, 'sub')}</Fragment>)}
+                </Fragment>
+              )
+            })}
             {!loading && lines.length === 0 && <tr><td colSpan={nCols} className="empty">Още няма план за торене за този сезон.</td></tr>}
             {!loading && lines.length > 0 && pv.rows.length === 0 && <tr><td colSpan={nCols} className="empty">Няма редове по избраните филтри.</td></tr>}
           </tbody>

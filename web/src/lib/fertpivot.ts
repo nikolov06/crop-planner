@@ -6,6 +6,7 @@
 // - „Общо“ на реда: т и л поотделно (не се събират), EUR и EUR/дка. EUR е само по избраната оферта; ред без цена
 //   не се брои като 0 – брои се в `missing` (екранът показва жълт маркер).
 // - Показват се само етапите и продуктите, които реално са в плана (след филтрите).
+// - Групиране: култура, база или две нива (ред на първото ниво = междинна сума на второто).
 
 export type FertLine = {
   plantingId: string
@@ -31,13 +32,29 @@ export type Stage = { id: number; name: string; order: number }
 export type PivotCol = { key: string; stageId: number; productId: string; product: string; liquid: boolean }
 export type PivotGroup = { stage: Stage; cols: PivotCol[] }
 export type PivotCell = { qty: number; kg: number; native: number; treated: number; cost: number; missing: number }
-export type PivotRow = { crop: string; area: number; plantings: number; cells: Map<string, PivotCell>; t: number; l: number; hasT: boolean; hasL: boolean; cost: number; missing: number }
+/** ред: група (култура или база); `children` – второто ниво в комбинираните групирания (ред на първото ниво = междинна сума) */
+export type PivotRow = {
+  key: string; area: number; plantings: number; cells: Map<string, PivotCell>
+  t: number; l: number; hasT: boolean; hasL: boolean; cost: number; missing: number; children?: PivotRow[]
+}
 export type Pivot = { groups: PivotGroup[]; cols: PivotCol[]; rows: PivotRow[]; total: PivotRow }
 export type Mode = 'qty' | 'eur' | 'perda'
+/** групиране на редовете: едно ниво или две (първо → второ) */
+export type Grouping = 'crop' | 'base' | 'base-crop' | 'crop-base'
+export type Dim = 'crop' | 'base'
+export const GROUPINGS: { key: Grouping; label: string; dims: Dim[] }[] = [
+  { key: 'crop', label: 'Култура', dims: ['crop'] },
+  { key: 'base', label: 'База', dims: ['base'] },
+  { key: 'base-crop', label: 'База → Култура', dims: ['base', 'crop'] },
+  { key: 'crop-base', label: 'Култура → База', dims: ['crop', 'base'] },
+]
+export const dimsOf = (g: Grouping): Dim[] => GROUPINGS.find((x) => x.key === g)?.dims ?? ['crop']
+export const parseGrouping = (v: string | null | undefined): Grouping => (GROUPINGS.some((g) => g.key === v) ? (v as Grouping) : 'crop')
+const dimVal = (x: FertLine, d: Dim) => (d === 'crop' ? x.crop : x.base)
 
 export const colKey = (stageId: number, productId: string) => `${stageId}|${productId}`
 
-const emptyRow = (crop: string): PivotRow => ({ crop, area: 0, plantings: 0, cells: new Map(), t: 0, l: 0, hasT: false, hasL: false, cost: 0, missing: 0 })
+const emptyRow = (key: string): PivotRow => ({ key, area: 0, plantings: 0, cells: new Map(), t: 0, l: 0, hasT: false, hasL: false, cost: 0, missing: 0 })
 
 function add(row: PivotRow, k: string, x: FertLine) {
   const c = row.cells.get(k) ?? { qty: 0, kg: 0, native: 0, treated: 0, cost: 0, missing: 0 }
@@ -51,48 +68,63 @@ function add(row: PivotRow, k: string, x: FertLine) {
   if (x.cost == null) row.missing += 1; else row.cost += x.cost
 }
 
-/**
- * @param areaOf засятата площ на БЗС (без нея – най-голямата третирана площ от редовете му)
- * @param cropOrder подреждане на културите (по подразбиране – по име, български)
- */
-export function buildPivot(lines: FertLine[], stages: Stage[], areaOf: (plantingId: string) => number | null | undefined,
-  cropOrder: (a: string, b: string) => number = (a, b) => a.localeCompare(b, 'bg')): Pivot {
-  const stageById = new Map(stages.map((s) => [s.id, s]))
-  const colMap = new Map<string, PivotCol>()
+type AreaOf = (plantingId: string) => number | null | undefined
+
+/** сборове по ключ; площта – всяко БЗС веднъж в своята група (засятата, без нея – най-голямата третирана) */
+function aggregate(lines: FertLine[], keyOf: (x: FertLine) => string, areaOf: AreaOf): Map<string, PivotRow> {
   const rows = new Map<string, PivotRow>()
-  const total = emptyRow('Общо')
-  // площ: всяко БЗС веднъж – в своята култура и в общото
-  const seen = new Map<string, { crop: string; treated: number }>()
+  const seen = new Map<string, { key: string; treated: number }>()
   for (const x of lines) {
-    const k = colKey(x.stageId, x.productId)
-    if (!colMap.has(k)) colMap.set(k, { key: k, stageId: x.stageId, productId: x.productId, product: x.product, liquid: x.liquid })
-    const row = rows.get(x.crop) ?? emptyRow(x.crop)
-    rows.set(x.crop, row)
-    add(row, k, x)
-    add(total, k, x)
+    const key = keyOf(x)
+    const row = rows.get(key) ?? emptyRow(key)
+    rows.set(key, row)
+    add(row, colKey(x.stageId, x.productId), x)
     const s = seen.get(x.plantingId)
-    if (!s) seen.set(x.plantingId, { crop: x.crop, treated: x.treated })
+    if (!s) seen.set(x.plantingId, { key, treated: x.treated })
     else s.treated = Math.max(s.treated, x.treated)
   }
   for (const [pid, s] of seen) {
     const a = areaOf(pid)
-    const area = a != null && Number.isFinite(a) && a > 0 ? a : s.treated
-    const row = rows.get(s.crop)!
-    row.area += area; row.plantings += 1
-    total.area += area; total.plantings += 1
+    const row = rows.get(s.key)!
+    row.area += a != null && Number.isFinite(a) && a > 0 ? a : s.treated
+    row.plantings += 1
   }
-  const order = (id: number) => stageById.get(id)?.order ?? 999
-  const cols = [...colMap.values()].sort((a, b) => order(a.stageId) - order(b.stageId) || a.stageId - b.stageId || a.product.localeCompare(b.product, 'bg'))
+  return rows
+}
+
+/**
+ * @param areaOf засятата площ на БЗС (без нея – най-голямата третирана площ от редовете му)
+ * @param grouping редовете: култура, база или две нива (база → култура, култура → база)
+ * @param order подреждане на стойностите на измерение (по подразбиране – по име, български)
+ */
+export function buildPivot(lines: FertLine[], stages: Stage[], areaOf: AreaOf, grouping: Grouping = 'crop',
+  order: (dim: Dim, a: string, b: string) => number = (_d, a, b) => a.localeCompare(b, 'bg')): Pivot {
+  const stageById = new Map(stages.map((s) => [s.id, s]))
+  const colMap = new Map<string, PivotCol>()
+  for (const x of lines) {
+    const k = colKey(x.stageId, x.productId)
+    if (!colMap.has(k)) colMap.set(k, { key: k, stageId: x.stageId, productId: x.productId, product: x.product, liquid: x.liquid })
+  }
+  const total = aggregate(lines, () => 'Общо', areaOf).get('Общо') ?? emptyRow('Общо')
+  const [d1, d2] = dimsOf(grouping)
+  const sorted = (m: Map<string, PivotRow>, d: Dim) => [...m.values()].sort((a, b) => order(d, a.key, b.key))
+  const rows = sorted(aggregate(lines, (x) => dimVal(x, d1), areaOf), d1)
+  if (d2) {
+    const byKey = new Map<string, FertLine[]>()
+    for (const x of lines) { const k = dimVal(x, d1); const a = byKey.get(k); if (a) a.push(x); else byKey.set(k, [x]) }
+    for (const r of rows) r.children = sorted(aggregate(byKey.get(r.key) ?? [], (x) => dimVal(x, d2), areaOf), d2)
+  }
+  const ord = (id: number) => stageById.get(id)?.order ?? 999
+  const cols = [...colMap.values()].sort((a, b) => ord(a.stageId) - ord(b.stageId) || a.stageId - b.stageId || a.product.localeCompare(b.product, 'bg'))
   const groups: PivotGroup[] = []
   for (const c of cols) {
     const last = groups[groups.length - 1]
     if (last && last.stage.id === c.stageId) last.cols.push(c)
     else groups.push({ stage: stageById.get(c.stageId) ?? { id: c.stageId, name: String(c.stageId), order: 999 }, cols: [c] })
   }
-  return { groups, cols, rows: [...rows.values()].sort((a, b) => cropOrder(a.crop, b.crop)), total }
+  return { groups, cols, rows, total }
 }
 
-// хилядите винаги с интервал (като fmtDka; bg-BG не групира 4-цифрените), десетична запетая
 const nf = (min: number, max: number) => {
   const f = new Intl.NumberFormat('en-US', { minimumFractionDigits: min, maximumFractionDigits: max })
   return { format: (v: number) => f.format(v).replace(/,/g, '\u00a0').replace('.', ',') }
