@@ -456,3 +456,74 @@ table.grid td.wrap { white-space: normal; min-width: 220px; max-width: 380px; }
 .wt-sy table.grid thead th { box-shadow: 0 3px 5px -3px rgba(20, 30, 25, 0.28); }
 .wt-sx table.grid th:nth-child(2), .wt-sx table.grid td:nth-child(2) { box-shadow: inset -1px 0 0 var(--border), 7px 0 7px -5px rgba(20, 30, 25, 0.28); }
 .wt-sx.wt-sy table.grid thead th:nth-child(2) { box-shadow: inset -1px 0 0 var(--border), 7px 0 7px -5px rgba(20, 30, 25, 0.28), 0 3px 5px -3px rgba(20, 30, 25, 0.28); }
+
+/* ---------- таблет и тесен екран (iPad 11" ≈ 1194×834 / 834×1194; лаптоп 1366×768) ---------- */
+/* закованият горен ляв ъгъл (чекбоксът в заглавието) – непрозрачен и над всичко в таблицата:
+   иначе table.grid thead tr:first-child th:first-child { z-index: 3 } го сваля под заглавията (z-index 4) */
+.wt .wt-scroll table.grid thead tr th:first-child { z-index: 8; background: var(--surface-card); background-clip: padding-box; }
+.wt .wt-scroll table.grid thead tr th:nth-child(2) { z-index: 7; background: var(--surface-card); }
+/* чекбокс в широка таблица: етикетът е зоната за докосване */
+.chk-hit { position: relative; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; vertical-align: middle; }
+.chk-hit > input { margin: 0; cursor: pointer; }
+/* Наименование: ширина по съдържание, до ~240 px (на < 1300 px – ~200 px); дългото име с „…“, цялото – в подсказката */
+.wt .wt-scroll table.grid .name { max-width: 240px; min-width: 0; }
+.wt .wt-scroll table.grid .name-text { display: inline-block; max-width: 196px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+/* обобщението до заглавието; чипът „липсват данни“ остава видим */
+.page-sum-wrap { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+/* бутони с икона: на широк екран – икона + текст; на тесен – само икона (tooltip/aria-label) */
+.btn-ic { display: inline-flex; align-items: center; gap: 6px; }
+.btn-ic svg, .tbl-clear svg { flex: none; }
+.btn-n, .tbl-clear-n { font-size: 11px; font-weight: 700; line-height: 1; padding: 3px 6px; border-radius: 9px; background: var(--accent); color: #fff; }
+.btn:not(.outline) .btn-n { background: #fff; color: var(--accent); }
+.tbl-clear-wrap { display: inline-flex; align-items: center; gap: 10px; }
+.tbl-clear:disabled .tbl-clear-n { display: none; }
+/* „Нормален / Сбит“ */
+.density { display: inline-flex; border: 1px solid var(--border-input); border-radius: var(--radius-md); overflow: hidden; background: var(--surface-card); flex: none; }
+.density button { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 12px; font-size: 13px; font-weight: 600; color: var(--ink-muted); }
+.density button + button { border-left: 1px solid var(--border-input); }
+.density button:hover { background: var(--surface-subtle); color: var(--ink); }
+.density button.on { background: var(--ok-bg); color: var(--ok-ink); }
+.density button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* сбит изглед: по-малък вертикален padding */
+.wt-dense table.grid td { padding-top: 4px; padding-bottom: 4px; }
+.wt-dense table.grid thead th { padding-top: 6px; padding-bottom: 6px; }
+.wt-dense table.grid tr.detail td { padding-top: 12px; padding-bottom: 12px; }
+
+/* лаптоп (1366 px): търсенето и бутоните на един ред – бутоните с икона без текст (tooltip + aria-label), „+ Ново БЗС“ с текст */
+@media (max-width: 1599.98px) {
+  .toolbar .btn-ic .btn-text, .toolbar .tbl-clear .btn-text, .toolbar .density .btn-text, .toolbar .tbl-shown { display: none; }
+  .toolbar .btn-ic, .toolbar .tbl-clear { padding-left: 12px; padding-right: 12px; gap: 4px; }
+}
+
+@media (max-width: 1299.98px) {
+  .content { padding: 14px 18px 12px; gap: 10px; }
+  .page-head { align-items: baseline; gap: 4px 12px; justify-content: flex-start; }
+  .page-head h1 { font-size: 20px; line-height: 26px; white-space: nowrap; }
+  .page-sum-wrap, .page-head > .page-sum { flex: 1 1 300px; }
+  .page-sum-wrap { flex-wrap: nowrap; }
+  .page-sum { font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .page-sum-wrap .chip { flex: none; font-size: 11px; padding: 1px 6px; }
+  .toolbar { gap: 8px; align-items: center; }
+  .toolbar .field-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .toolbar .field { flex: 0 1 auto; }
+  .toolbar .field.grow { flex: 1 1 150px; min-width: 120px; }
+  .toolbar .input { min-height: 40px; padding: 8px 10px; }
+  .toolbar select.input { max-width: 190px; }
+  .toolbar .btn { min-height: 40px; padding: 8px 12px; }
+  .toolbar .btn-ic, .toolbar .tbl-clear { padding: 8px 10px; gap: 4px; }
+  .toolbar .btn-ic .btn-text, .toolbar .tbl-clear .btn-text, .density .btn-text, .toolbar .tbl-shown { display: none; }
+  .density button { min-height: 40px; padding: 0 10px; }
+  .wt .wt-scroll table.grid .name { max-width: 200px; }
+  .wt .wt-scroll table.grid .name-text { max-width: 156px; }
+}
+
+/* тъч (таблет): зони за докосване ≥ 40×40 px (визуално – както са), без горния плъзгач (плъзга се с пръст) */
+@media (hover: none) and (pointer: coarse) {
+  .wt-top, .wt-top[hidden] { display: none; }
+  .reset-btn, .review-ok { position: relative; }
+  .th-funnel::after, .reset-btn::after, .review-ok::after, .chk-hit::after {
+    content: ''; position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%);
+  }
+  /* задържането показва подсказката (lib/Tip.tsx, TouchTitles) – без избор на текст и меню на iOS */
+  .wt-scroll [title], .page-head [title], .toolbar [title] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}

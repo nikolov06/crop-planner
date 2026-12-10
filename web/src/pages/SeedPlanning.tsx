@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { WideTableContainer } from '../lib/WideTable'
+import { DensityToggle } from '../lib/density'
+import { FileSpreadsheet, Undo2, Upload } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { fmtArea, fmtInt, cropColor, cropLabel } from '../lib/format'
 import { ColumnPicker, useHiddenCols } from '../lib/columns'
@@ -547,8 +549,8 @@ export default function SeedPlanning() {
               const pm = planMatchAll(p.planned_oil_type, rows.map((r) => varById.get(r.variety_id)?.oil_type))
               return (
                 <tr key={p.planting_id} className={`row ${sel.has(p.planting_id) ? 'open' : ''}`} onClick={() => toggle(p.planting_id)}>
-                  <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(p.planting_id)} onChange={() => toggle(p.planting_id)} aria-label={`Избери ${p.field_name}`} /></td>
-                  <td><span className="name">{p.field_name}</span></td>
+                  <td onClick={(e) => e.stopPropagation()}><label className="chk-hit"><input type="checkbox" checked={sel.has(p.planting_id)} onChange={() => toggle(p.planting_id)} aria-label={`Избери ${p.field_name}`} /></label></td>
+                  <td><span className="name"><span className="name-text" title={p.field_name}>{p.field_name}</span></span></td>
                   {vis('company') && (<td>{p.company_name ?? <span className="empty">—</span>}</td>)}
                   {vis('base') && (<td>{p.farm_base_name ?? <span className="empty">—</span>}</td>)}
                   {vis('crop') && (<td><span className="crop crop-main"><span className="dot" style={{ background: cropColor(p.crop_name) }} />{cropLabel(p.crop_name)}</span></td>)}
@@ -621,9 +623,11 @@ export default function SeedPlanning() {
     <>
       <div className="page-head">
         <h1>Планиране семена</h1>
-        <span className="muted">
+        <span className="page-sum-wrap">
+        <span className="muted page-sum">
           {loading ? 'Зареждане…' : `${view.length} от ${plantings.length} БЗС · ${fmtArea(totals.area)} дка · с презастъпване ${fmtN(totals.t, 2)} т и ${fmtN(totals.packs, 1)} торби · ${fmtN(totals.value, 2)} EUR${totals.noPrice ? ` (+ ${totals.noPrice} БЗС без цена)` : ''}`}
-          {!loading && totals.missing > 0 && <span className="chip err" style={{ marginLeft: 8 }} title="Тези БЗС нямат кълняемост, маса на 1000 семена или семена в торба и не влизат в сумите">{totals.missing} БЗС: липсват данни</span>}
+        </span>
+        {!loading && totals.missing > 0 && <span className="chip err" title="Тези БЗС нямат кълняемост, маса на 1000 семена или семена в торба и не влизат в сумите">{totals.missing} БЗС: липсват данни</span>}
         </span>
       </div>
 
@@ -631,24 +635,32 @@ export default function SeedPlanning() {
       {msg && <div className="banner" role="status" style={{ background: 'var(--ok-bg)', borderColor: 'var(--ok-strong-bg)', color: 'var(--ok-ink)' }}>{msg}</div>}
       {!pricesOk && <div className="banner">Цените на семената не се заредиха – колоните с цени са празни.</div>}
 
-      <div className="filters">
-        <label className="field grow">Търсене (име на БЗС)
-          <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="filters toolbar">
+        <label className="field grow"><span className="field-lbl">Търсене (име на БЗС)</span>
+          <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Търсене…" aria-label="Търсене (име на БЗС)" />
         </label>
-        <label className="field">Групирай по
-          <select className="input" value={group} onChange={(e) => { setGroup(e.target.value as GroupMode); setClosedG(new Set()) }}>
+        {tbl.clearBtn}
+        <label className="field"><span className="field-lbl">Групирай по</span>
+          <select className="input" aria-label="Групирай по" value={group} onChange={(e) => { setGroup(e.target.value as GroupMode); setClosedG(new Set()) }}>
             {GROUP_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
         </label>
         <label className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 }}>
           <input type="checkbox" checked={onlyEmpty} onChange={(e) => setOnlyEmpty(e.target.checked)} /> Само без сорт
         </label>
-        <button className="btn outline" onClick={() => setImportOpen(true)}>Импорт от таблица</button>
+        <DensityToggle />
+        <button className="btn outline btn-ic" onClick={() => setImportOpen(true)} title="Импорт от таблица" aria-label="Импорт от таблица">
+          <Upload size={16} aria-hidden="true" /><span className="btn-text">Импорт от таблица</span>
+        </button>
         {lastImport && (
-          <button className="btn outline" disabled={busy} onClick={() => void undoImport()}
-            title={`Последен импорт: ${new Date(lastImport.created_at).toLocaleString('bg-BG')} · ${lastImport.rows_applied} БЗС`}>Отмени последния импорт</button>
+          <button className="btn outline btn-ic" disabled={busy} onClick={() => void undoImport()} aria-label="Отмени последния импорт"
+            title={`Отмени последния импорт: ${new Date(lastImport.created_at).toLocaleString('bg-BG')} · ${lastImport.rows_applied} БЗС`}>
+            <Undo2 size={16} aria-hidden="true" /><span className="btn-text">Отмени последния импорт</span>
+          </button>
         )}
-        <button className="btn outline" onClick={exportXlsx} disabled={loading || view.length === 0}>Експорт в Excel</button>
+        <button className="btn outline btn-ic" onClick={exportXlsx} disabled={loading || view.length === 0} title="Експорт в Excel" aria-label="Експорт в Excel">
+          <FileSpreadsheet size={16} aria-hidden="true" /><span className="btn-text">Експорт в Excel</span>
+        </button>
       </div>
       {importOpen && (
         <SeedImport
@@ -745,12 +757,11 @@ export default function SeedPlanning() {
         </div>
       )}
 
-      {tbl.bar}
       <WideTableContainer bottomGap={40}>
         <table className="grid">
           <thead>
             <tr>
-              <th><input type="checkbox" aria-label="Избери всички показани" checked={allShownSelected} onChange={toggleAll} /></th>
+              <th><label className="chk-hit"><input type="checkbox" aria-label="Избери всички показани" checked={allShownSelected} onChange={toggleAll} /></label></th>
               <th>{tbl.head('name')}<ColumnPicker items={pickerItems} hidden={colPrefs.hidden} onToggle={colPrefs.toggle} onShowAll={colPrefs.showAll} /></th>
               {pickerItems.filter((i) => vis(i.key)).map((i) => (
                 <th key={i.key} className={NUM_COLS.has(i.key) ? 'num' : undefined} title={HEAD_TITLE[i.key]}>{tbl.head(i.key, HEAD_LABEL[i.key] ?? i.label, HEAD_TITLE[i.key])}</th>

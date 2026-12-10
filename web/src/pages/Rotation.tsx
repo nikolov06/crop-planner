@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { WideTableContainer } from '../lib/WideTable'
+import { DensityToggle } from '../lib/density'
+import { FileSpreadsheet, Lock, LockOpen, Upload } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { fmtArea, fmtDka, fmtInt, fmtRate, cropColor, cropLabel } from '../lib/format'
 import { downloadXlsx, type Cell } from '../lib/xlsx'
@@ -259,18 +261,25 @@ export default function Rotation() {
     <>
       <div className="page-head">
         <h1>Списък БЗС · сеитбооборот</h1>
-        <span className="muted">{loading ? 'Зареждане…' : `Показани ${view.length} от ${rows.length} полета · ${fmtDka(total)} дка · правно осн. ${fmtDka(legalTotal.l)} · буфер ${fmtDka(legalTotal.b)} · без буфер ${fmtDka(legalTotal.w)} дка`}</span>
+        <span className="muted page-sum">{loading ? 'Зареждане…' : `Показани ${view.length} от ${rows.length} полета · ${fmtDka(total)} дка · правно осн. ${fmtDka(legalTotal.l)} · буфер ${fmtDka(legalTotal.b)} · без буфер ${fmtDka(legalTotal.w)} дка`}</span>
       </div>
 
       {error && <div className="banner err" role="alert">Грешка при зареждане: {error}</div>}
 
-      <div className="filters">
+      <div className="filters toolbar">
         <label className="field grow">
-          Търсене (име, БЗС, разширено име, землище)
-          <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} />
+          <span className="field-lbl">Търсене (име, БЗС, разширено име, землище)</span>
+          <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Търсене…" aria-label="Търсене (име, БЗС, разширено име, землище)" />
         </label>
+        {tbl.clearBtn}
+        <DensityToggle />
         <span style={{ position: 'relative' }}>
-          <button className={unlocked.size ? 'btn' : 'btn outline'} onClick={() => setLockOpen((o) => !o)} aria-expanded={lockOpen}>{unlocked.size ? `🔓 Редакция в таблицата (${unlocked.size})` : '🔒 Редакция в таблицата'}</button>
+          <button className={`${unlocked.size ? 'btn' : 'btn outline'} btn-ic`} onClick={() => setLockOpen((o) => !o)} aria-expanded={lockOpen}
+            title={unlocked.size ? `Редакция в таблицата (${unlocked.size} отключени)` : 'Редакция в таблицата'} aria-label={unlocked.size ? `Редакция в таблицата (${unlocked.size} отключени)` : 'Редакция в таблицата'}>
+            {unlocked.size ? <LockOpen size={16} aria-hidden="true" /> : <Lock size={16} aria-hidden="true" />}
+            <span className="btn-text">Редакция в таблицата</span>
+            {unlocked.size > 0 && <span className="btn-n">{unlocked.size}</span>}
+          </button>
           {lockOpen && (
             <>
               <div style={{ position: 'fixed', inset: 0, zIndex: 40 }} onClick={() => setLockOpen(false)} />
@@ -290,8 +299,12 @@ export default function Rotation() {
             </>
           )}
         </span>
-        <button className="btn outline" onClick={() => setLegalModal('import')}>Импорт площи</button>
-        <button className="btn outline" onClick={exportXlsx} disabled={loading || view.length === 0}>Експорт в Excel</button>
+        <button className="btn outline btn-ic" onClick={() => setLegalModal('import')} title="Импорт площи" aria-label="Импорт площи">
+          <Upload size={16} aria-hidden="true" /><span className="btn-text">Импорт площи</span>
+        </button>
+        <button className="btn outline btn-ic" onClick={exportXlsx} disabled={loading || view.length === 0} title="Експорт в Excel" aria-label="Експорт в Excel">
+          <FileSpreadsheet size={16} aria-hidden="true" /><span className="btn-text">Експорт в Excel</span>
+        </button>
         <button className="btn" onClick={() => setModal({ kind: 'add' })}>+ Ново БЗС</button>
       </div>
       {ieOn && !ie.ready && !ie.loadErr && <div className="banner">Зареждане на данните за редакция…</div>}
@@ -312,13 +325,12 @@ export default function Rotation() {
       {modal?.kind === 'edit' && <FieldEditModal fieldId={modal.id} fieldName={modal.name} onClose={() => setModal(null)} onDone={done} onDelete={() => setModal({ kind: 'del', id: modal.id, name: modal.name })} />}
       {modal?.kind === 'del' && <FieldDeleteModal fieldId={modal.id} fieldName={modal.name} onClose={() => setModal(null)} onDone={done} />}
 
-      {tbl.bar}
       <WideTableContainer>
         <table className="grid rot">
           <thead>
             <tr>
-              <th><input type="checkbox" aria-label="Избери всички показани" checked={view.length > 0 && view.every((x) => picked.has(x.field_id))}
-                onChange={() => setPicked((p) => { const n = new Set(p); if (view.length > 0 && view.every((x) => n.has(x.field_id))) view.forEach((x) => n.delete(x.field_id)); else view.forEach((x) => n.add(x.field_id)); return n })} /></th>
+              <th><label className="chk-hit"><input type="checkbox" aria-label="Избери всички показани" checked={view.length > 0 && view.every((x) => picked.has(x.field_id))}
+                onChange={() => setPicked((p) => { const n = new Set(p); if (view.length > 0 && view.every((x) => n.has(x.field_id))) view.forEach((x) => n.delete(x.field_id)); else view.forEach((x) => n.add(x.field_id)); return n })} /></label></th>
               {shownCols.map((c) => (
                 <th key={c.key} className={c.kind === 'num' ? 'num' : ''}>
                   {tbl.head(c.key, label[c.key])}
@@ -340,8 +352,8 @@ export default function Rotation() {
               return (
                 <Fragment key={r.field_id}>
                   <tr className={`row ${open ? 'open' : ''}`} onClick={() => setOpenId(open ? null : r.field_id)}>
-                    <td onClick={stop}><input type="checkbox" aria-label={`Избери ${r.field_name}`} checked={picked.has(r.field_id)}
-                      onChange={() => setPicked((p) => { const n = new Set(p); if (n.has(r.field_id)) n.delete(r.field_id); else n.add(r.field_id); return n })} /></td>
+                    <td onClick={stop}><label className="chk-hit"><input type="checkbox" aria-label={`Избери ${r.field_name}`} checked={picked.has(r.field_id)}
+                      onChange={() => setPicked((p) => { const n = new Set(p); if (n.has(r.field_id)) n.delete(r.field_id); else n.add(r.field_id); return n })} /></label></td>
                     <td>
                       <span className="name">
                         <svg className="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>

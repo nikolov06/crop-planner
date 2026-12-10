@@ -24,6 +24,10 @@ export type Table<R> = {
   head: (key: string, label?: ReactNode, title?: string) => ReactNode
   /** лентата над таблицата */
   bar: ReactNode
+  /** брой активни филтри (колони + търсене + друг филтър) */
+  activeCount: number
+  /** „Изчисти всички филтри“ за реда с търсенето: икона + брой; на тесен екран текстът се скрива (CSS .btn-text) */
+  clearBtn: ReactNode
   /** единствената избрана стойност в колона (или undefined) */
   one: (key: string) => string | undefined
 }
@@ -52,8 +56,9 @@ export function useTable<R>(screen: string, cols: ColDef<R>[], rowsIn: R[] | ((s
   const hidden = opts?.hidden
   const rows = useMemo(() => (typeof rowsIn === 'function' ? rowsIn(state) : rowsIn), [rowsIn, state])
   const view = useMemo(() => applyTable(rows, cols, state, hidden), [rows, cols, state, hidden])
-  const colActive = cols.some((c) => !hidden?.has(c.key) && isActive(state.filters[c.key]))
-  const active = colActive || !!opts?.search?.active || !!opts?.extraActive
+  const colCount = cols.filter((c) => !hidden?.has(c.key) && isActive(state.filters[c.key])).length
+  const activeCount = colCount + (opts?.search?.active ? 1 : 0) + (opts?.extraActive ? 1 : 0)
+  const active = activeCount > 0
   const setFilter = (key: string, f: ColFilter | undefined) => setState((s) => {
     const filters = { ...s.filters }
     if (f && (f.vals || f.num)) filters[key] = f; else delete filters[key]
@@ -80,8 +85,18 @@ export function useTable<R>(screen: string, cols: ColDef<R>[], rowsIn: R[] | ((s
       {active && <span className="muted">Филтрирани: {shown} от {total}</span>}
     </div>
   )
+  const clearBtn = (
+    <span className="tbl-clear-wrap">
+      <button type="button" className="btn outline tbl-clear" disabled={!active} onClick={clearAll}
+        title={active ? `Изчисти всички филтри (${activeCount})` : 'Няма активен филтър'} aria-label={active ? `Изчисти всички филтри (${activeCount} активни)` : 'Изчисти всички филтри – няма активен филтър'}>
+        <FunnelX /><span className="btn-text">Изчисти всички филтри</span>
+        {active && <span className="tbl-clear-n" aria-hidden="true">{activeCount}</span>}
+      </button>
+      {active && <span className="muted tbl-shown">Филтрирани: {shown} от {total}</span>}
+    </span>
+  )
   const one = (key: string) => { const v = state.filters[key]?.vals; return v && v.length === 1 && v[0] !== EMPTY ? v[0] : undefined }
-  return { view, total, state, active, setFilter, setSort, clearAll, head, bar, one }
+  return { view, total, state, active, setFilter, setSort, clearAll, head, bar, activeCount, clearBtn, one }
 }
 
 const Funnel = ({ filled }: { filled?: boolean }) => (
