@@ -369,7 +369,7 @@ export default function Rotation() {
                       variety: () => <td>{s0?.variety ? <>{s0.variety}{seeds.length > 1 && <> <span className="chip">+{seeds.length - 1}</span></>}</> : <span className="empty">—</span>}</td>,
                       repro: () => <td>{s0?.reproduction ?? <span className="empty">—</span>}</td>,
                       rate: () => <td className="num">{s0?.rate != null ? fmtRate(s0.rate, s0.rate_basis) : <span className="empty">—</span>}</td>,
-                      rate2: () => <td className="num" title={s0 && s0.rate_basis !== 'seeds_da' && s0.kg_da == null ? 'Няма партида с мин. данни (МХЗ и кълняемост)' : undefined}>{seedRate2(s0)?.text ?? <span className="empty">—</span>}</td>,
+                      rate2: () => <td className="num" title={s0 && s0.rate_basis !== 'seeds_da' && s0.kg_da == null ? 'Няма партида с мин. данни (маса на 1000 семена и кълняемост)' : undefined}>{seedRate2(s0)?.text ?? <span className="empty">—</span>}</td>,
                       }
                       return shownCols.filter((c) => c.key !== 'field_name').map((c) => <Fragment key={c.key}>{cells[c.key]?.()}</Fragment>)
                     })()}
