@@ -32,6 +32,8 @@ export function WideTableContainer({ children, bottomGap = 24, minHeight = 360, 
     const sw = el.scrollWidth, cw = el.clientWidth
     setWide(sw > cw + 1)
     setInnerW(sw)
+    // видимата ширина – за разгънатите редове (детайл), заковани вляво (.detail-sticky); без нов рендер
+    el.style.setProperty('--wt-vw', `${cw}px`)
     const docTop = el.getBoundingClientRect().top + window.scrollY
     setMaxH(wideTableMaxHeight(docTop, window.innerHeight, bottomGap, minHeight))
   }, [bottomGap, minHeight])

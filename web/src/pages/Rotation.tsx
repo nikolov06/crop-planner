@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, startTransition, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { WideTableContainer } from '../lib/WideTable'
 import { DensityToggle } from '../lib/density'
-import { FileSpreadsheet, Lock, LockOpen, Upload } from 'lucide-react'
+import { FileInput, FileSpreadsheet, Lock, LockOpen } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { fmtArea, fmtDka, fmtInt, fmtRate, cropColor, cropLabel } from '../lib/format'
 import { downloadXlsx, type Cell } from '../lib/xlsx'
@@ -277,7 +277,7 @@ export default function Rotation() {
           <button className={`${unlocked.size ? 'btn' : 'btn outline'} btn-ic`} onClick={() => setLockOpen((o) => !o)} aria-expanded={lockOpen}
             title={unlocked.size ? `Редакция в таблицата (${unlocked.size} отключени)` : 'Редакция в таблицата'} aria-label={unlocked.size ? `Редакция в таблицата (${unlocked.size} отключени)` : 'Редакция в таблицата'}>
             {unlocked.size ? <LockOpen size={16} aria-hidden="true" /> : <Lock size={16} aria-hidden="true" />}
-            <span className="btn-text">Редакция в таблицата</span>
+            <span className="btn-text">Редакция</span>
             {unlocked.size > 0 && <span className="btn-n">{unlocked.size}</span>}
           </button>
           {lockOpen && (
@@ -300,10 +300,10 @@ export default function Rotation() {
           )}
         </span>
         <button className="btn outline btn-ic" onClick={() => setLegalModal('import')} title="Импорт площи" aria-label="Импорт площи">
-          <Upload size={16} aria-hidden="true" /><span className="btn-text">Импорт площи</span>
+          <FileInput size={16} aria-hidden="true" /><span className="btn-text">Импорт</span>
         </button>
         <button className="btn outline btn-ic" onClick={exportXlsx} disabled={loading || view.length === 0} title="Експорт в Excel" aria-label="Експорт в Excel">
-          <FileSpreadsheet size={16} aria-hidden="true" /><span className="btn-text">Експорт в Excel</span>
+          <FileSpreadsheet size={16} aria-hidden="true" /><span className="btn-text">Excel</span>
         </button>
         <button className="btn" onClick={() => setModal({ kind: 'add' })}>+ Ново БЗС</button>
       </div>
@@ -351,7 +351,7 @@ export default function Rotation() {
               const s0 = seeds[0]
               return (
                 <Fragment key={r.field_id}>
-                  <tr className={`row ${open ? 'open' : ''}`} onClick={() => setOpenId(open ? null : r.field_id)}>
+                  <tr className={`row ${open ? 'open' : ''}`} onClick={() => startTransition(() => setOpenId(open ? null : r.field_id))}>
                     <td onClick={stop}><label className="chk-hit"><input type="checkbox" aria-label={`Избери ${r.field_name}`} checked={picked.has(r.field_id)}
                       onChange={() => setPicked((p) => { const n = new Set(p); if (n.has(r.field_id)) n.delete(r.field_id); else n.add(r.field_id); return n })} /></label></td>
                     <td>
@@ -393,6 +393,8 @@ export default function Rotation() {
                   {open && (
                     <tr className="detail">
                       <td colSpan={shownCols.length + 2}>
+                        {/* закован вляво и широк колкото видимата част на таблицата (--wt-vw от WideTableContainer) */}
+                        <div className="detail-sticky">
                         <div className="detail-grid detail">
                           <div>
                             <h3>Данни за БЗС</h3>
@@ -423,6 +425,7 @@ export default function Rotation() {
                               </tbody></table>
                             )}
                           </div>
+                        </div>
                         </div>
                       </td>
                     </tr>

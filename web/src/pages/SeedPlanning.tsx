@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { WideTableContainer } from '../lib/WideTable'
 import { DensityToggle } from '../lib/density'
-import { FileSpreadsheet, Undo2, Upload } from 'lucide-react'
+import { FileInput, FileSpreadsheet, Undo2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { fmtArea, fmtInt, cropColor, cropLabel } from '../lib/format'
 import { ColumnPicker, useHiddenCols } from '../lib/columns'
@@ -650,16 +650,16 @@ export default function SeedPlanning() {
         </label>
         <DensityToggle />
         <button className="btn outline btn-ic" onClick={() => setImportOpen(true)} title="Импорт от таблица" aria-label="Импорт от таблица">
-          <Upload size={16} aria-hidden="true" /><span className="btn-text">Импорт от таблица</span>
+          <FileInput size={16} aria-hidden="true" /><span className="btn-text">Импорт</span>
         </button>
         {lastImport && (
           <button className="btn outline btn-ic" disabled={busy} onClick={() => void undoImport()} aria-label="Отмени последния импорт"
             title={`Отмени последния импорт: ${new Date(lastImport.created_at).toLocaleString('bg-BG')} · ${lastImport.rows_applied} БЗС`}>
-            <Undo2 size={16} aria-hidden="true" /><span className="btn-text">Отмени последния импорт</span>
+            <Undo2 size={16} aria-hidden="true" /><span className="btn-text">Отмени</span>
           </button>
         )}
         <button className="btn outline btn-ic" onClick={exportXlsx} disabled={loading || view.length === 0} title="Експорт в Excel" aria-label="Експорт в Excel">
-          <FileSpreadsheet size={16} aria-hidden="true" /><span className="btn-text">Експорт в Excel</span>
+          <FileSpreadsheet size={16} aria-hidden="true" /><span className="btn-text">Excel</span>
         </button>
       </div>
       {importOpen && (
