@@ -6,6 +6,7 @@ import { downloadXlsx, type Cell } from '../lib/xlsx'
 import { herbLabel } from '../lib/seedtech'
 import { mixText } from '../lib/soil'
 import Users from './Users'
+import { ChevronRight } from 'lucide-react'
 
 type Col = { key: string; label: string; num?: boolean; bool?: boolean; /** знаци след десетичната запетая (bg-BG); без него – както е в базата */ dec?: number; /** дълъг текст – пренася се на редове, вместо да разпъва таблицата */ wrap?: boolean }
 type Opt = { value: string; label: string }
@@ -300,6 +301,23 @@ const NOMS: Nom[] = [
     nameOf: (r) => `${r.rule_set} · ${r.check_type} ${r.n}` },
 ]
 
+// Категории в списъка вляво (подменюта). USERS е отделният екран „Потребители“ (само за администратор).
+// Номенклатура, която не е в никоя категория, отива в „Други“, за да не изчезне от списъка.
+const USERS = 'users'
+const NOM_GROUPS: { id: string; label: string; items: string[] }[] = [
+  { id: 'land', label: 'Земя и стопанства', items: ['season', 'settlement', 'company', 'farm_base', 'work_field'] },
+  { id: 'plant', label: 'Растителна база', items: ['crop', 'variety', 'breeder', 'hybrid_catalog', 'hybrid_alias', 'reproduction'] },
+  { id: 'soil', label: 'Почви', items: ['soil_type', 'soil_texture', 'soil_depth', 'potential'] },
+  { id: 'tech', label: 'Технологична карта', items: ['tillage', 'fert_stage'] },
+  { id: 'stock', label: 'Продукти (материални запаси)', items: ['fert_product', 'prz_product', 'prz_use'] },
+  { id: 'subsidy', label: 'Субсидии', items: ['recap_group', 'eco_rule', 'div_rule'] },
+  { id: 'access', label: 'Права и потребители', items: [USERS] },
+]
+const NOM_BY_ID = new Map(NOMS.map((n) => [n.id, n]))
+const grouped = new Set(NOM_GROUPS.flatMap((g) => g.items))
+const NOM_OTHER = NOMS.filter((n) => !grouped.has(n.id)).map((n) => n.id)
+const FIRST_NOM = NOM_BY_ID.get(NOM_GROUPS[0].items[0]) ?? NOMS[0]
+
 type Named = { name_bg?: string } | null
 function getVal(row: Record<string, unknown>, key: string): unknown {
   if (key === 'soil_dom') return (row.dom as Named)?.name_bg ?? null
@@ -346,9 +364,11 @@ type FormVal = string | boolean
 const PAGE = 300
 
 export default function Nomenclatures({ isAdmin = false, isSuper = false, myUserId = '' }: { isAdmin?: boolean; isSuper?: boolean; myUserId?: string }) {
-  const [sel, setSel] = useState<Nom>(NOMS[0])
+  const [sel, setSel] = useState<Nom>(FIRST_NOM)
   // „Потребители“ е отделен екран (не е таблица от NOMS); вижда се само от администратор
   const [usersOpen, setUsersOpen] = useState(false)
+  // разгънати категории; без избор – отворена е само тази с текущата номенклатура
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   const [rows, setRows] = useState<Record<string, unknown>[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -532,18 +552,37 @@ export default function Nomenclatures({ isAdmin = false, isSuper = false, myUser
         <h1>Номенклатури</h1>
       </div>
       <div className="nom">
-        <div className="nom-list" role="list">
-          {NOMS.map((n) => (
-            <button key={n.id} className="nom-btn" aria-current={!usersOpen && sel.id === n.id} onClick={() => choose(n)}>
-              {n.label}
-            </button>
-          ))}
-          {isAdmin && (
-            <button className="nom-btn" style={{ marginTop: 12 }} aria-current={usersOpen} onClick={() => setUsersOpen(true)}>
-              Потребители
-            </button>
-          )}
-        </div>
+        <nav className="nom-list" aria-label="Номенклатури">
+          {[...NOM_GROUPS, ...(NOM_OTHER.length ? [{ id: 'other', label: 'Други', items: NOM_OTHER }] : [])].map((g) => {
+            const items = g.items.filter((id) => (id === USERS ? isAdmin : NOM_BY_ID.has(id)))
+            if (items.length === 0) return null
+            const active = items.some((id) => (id === USERS ? usersOpen : !usersOpen && sel.id === id))
+            const open = openGroups[g.id] ?? active
+            return (
+              <div key={g.id} className="nom-group">
+                <button className="nom-group-head" aria-expanded={open} data-active={active ? 'true' : undefined}
+                  onClick={() => setOpenGroups((o) => ({ ...o, [g.id]: !open }))}>
+                  <ChevronRight className="nom-caret" size={16} aria-hidden="true" />
+                  <span>{g.label}</span>
+                  <span className="nom-count">{items.length}</span>
+                </button>
+                {open && (
+                  <div className="nom-group-items" role="group" aria-label={g.label}>
+                    {items.map((id) => {
+                      if (id === USERS) return (
+                        <button key={id} className="nom-btn" aria-current={usersOpen} onClick={() => setUsersOpen(true)}>Потребители</button>
+                      )
+                      const n = NOM_BY_ID.get(id)!
+                      return (
+                        <button key={id} className="nom-btn" aria-current={!usersOpen && sel.id === id} onClick={() => choose(n)}>{n.label}</button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </nav>
         {usersOpen ? (
           <div className="nom-view"><Users myUserId={myUserId} isSuper={isSuper} /></div>
         ) : (
