@@ -213,6 +213,19 @@ table.mini .num { text-align: right; }
 }
 .nom-btn:hover { background: var(--surface-subtle); }
 .nom-btn[aria-current='true'] { border-color: var(--accent); background: var(--ok-bg); color: var(--ok-ink); font-weight: 600; }
+.nom-group { display: flex; flex-direction: column; gap: 4px; }
+.nom-group + .nom-group { margin-top: 6px; }
+.nom-group-head {
+  display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 10px; border: 0; background: none; cursor: pointer;
+  text-align: left; font-weight: 600; color: var(--ink-muted, inherit); border-radius: var(--radius-md);
+}
+.nom-group-head:hover { background: var(--surface-subtle); }
+.nom-group-head[data-active='true'] { color: var(--ok-ink); }
+.nom-group-head span:first-of-type { flex: 1; }
+.nom-caret { flex: none; transition: transform .15s; }
+.nom-group-head[aria-expanded='true'] .nom-caret { transform: rotate(90deg); }
+.nom-count { font-size: 12px; font-weight: 400; opacity: .7; }
+.nom-group-items { display: flex; flex-direction: column; gap: 4px; padding-left: 14px; }
 .nom-view { flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 table.grid.narrow { min-width: 0; }
 
